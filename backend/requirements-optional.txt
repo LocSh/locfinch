@@ -1,0 +1,11 @@
+# Optional engines — pinned versions of what the SHIPPED defaults (ADR-058) name,
+# and what the dev box needs to run them. The default Docker image already installs
+# this list; install it on a bare dev box the same way.
+faster-whisper==1.2.1
+# LF_TTS_ENGINE=piper needs (voice .onnx downloads at first use, ~63 MB, MIT):
+piper-tts==1.9.0
+# LF_TTS_ENGINE=goldfinch needs (the two voices ship inside the wheel, ~44 MB ONNX each):
+flockspeech==0.2.3
+# flockspeech's phonemizer, which carries a GPL-3.0 dependency chain:
+phonemizer==3.6.0
+espeakng-loader

@@ -1,0 +1,50 @@
+name: locfinch
+
+services:
+  orchestrator:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # The host's own Ollama answers on the machine's 11434, not inside this
+      # container; localhost:11434 from inside would be refused (verified).
+      # With the local-llm profile below instead, the profile's LLM card names
+      # the container explicitly and this line is simply unused.
+      - LF_OLLAMA_BASE_URL=http://host.docker.internal:11434
+      # ADR-058: the shipped defaults name faster-whisper (STT) and Goldfinch (TTS),
+      # and the default image now installs them. Whisper's base.en weights come
+      # from Hugging Face on the first call that needs them; pointing HF_HOME at the
+      # named volume keeps that one download across restarts instead of paying it
+      # again in an ephemeral home. (Piper's own weights already land under the
+      # volume through LF_TTS_VOICE_DIR.)
+      - HF_HOME=/app/data/hf-cache
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - locfinch-data:/app/data
+    restart: unless-stopped
+
+  # Optional local LLM (compose profile: local-llm).
+  # Use `docker compose --profile local-llm up -d`. External Ollama endpoints
+  # are fully supported instead — set the profile's LLM base URL in the UI.
+  ollama:
+    profiles: ["local-llm"]
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
+  # Optional TURN server (compose profile: turn). Only needed for remote /
+  # strict-NAT / VPN clients; LAN access works with host + srflx candidates.
+  turn:
+    profiles: ["turn"]
+    image: coturn/coturn:latest
+    network_mode: host
+    restart: unless-stopped
+
+volumes:
+  locfinch-data:
+  ollama-models:

@@ -1,0 +1,35 @@
+# Voice-ready overlay: what the shipped defaults (ADR-058) need, pinned and cached.
+# The default image already installs faster-whisper (STT) + flockspeech Goldfinch
+# (TTS) + Piper (the neutral fallback), so this overlay is no longer the only way
+# to get voice — it pins the exact versions, keeps the engine settings spelled out
+# (identical to the shipped defaults, so the deploy reads its own config) and keeps
+# the Hugging Face cache in the named volume. Goldfinch needs phonemizer +
+# espeakng-loader alongside flockspeech; that GPL-3.0 dependency chain is flagged
+# for anyone with a licensing posture to check. Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.audio.yml build
+#   docker compose -f docker-compose.yml -f docker-compose.audio.yml up -d
+# Weights download ONCE into the named volume (HF cache + data/tts-voices) on first
+# use and persist across restarts; the files stay open-source MIT weights.
+
+services:
+  orchestrator:
+    build:
+      context: .
+      args:
+        OPTIONAL_ENGINES: "faster-whisper==1.2.1 piper-tts==1.9.0 flockspeech==0.2.3 phonemizer==3.6.0 espeakng-loader"
+    environment:
+      - LF_STT_ENGINE=faster_whisper
+      - LF_STT_MODEL=base.en
+      - LF_TTS_ENGINE=goldfinch
+      # Goldfinch voices are built into the wheel: "goldfinch" (relaxed US-English,
+      # sound tags honored) and "junco" (neutral reading voice, tags ignored).
+      - LF_TTS_VOICE=goldfinch
+      # Fallback the owner can switch to: LF_TTS_ENGINE=piper + LF_TTS_VOICE=en_US-lessac-medium.
+      # Whisper weights land in the locfinch-data volume, not the ephemeral home.
+      - HF_HOME=/app/data/hf-cache
+      # The host's running Ollama (wizard's local mode picks it; containers on
+      # Windows reach the host through host.docker.internal).
+      - LF_OLLAMA_BASE_URL=http://host.docker.internal:11434
+    env_file:
+      - path: .env.audio
+        required: true
