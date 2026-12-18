@@ -15,7 +15,7 @@ from .api.routes_installs import router as routes_installs
 from .api.routes_system import load_vad_cfg, router as routes_system
 from .api.routes_speech import load_speech_cfg, router as routes_speech
 from .config import Settings, get_settings
-from .core.ha import HAClient
+from .core import haconn
 from .core.profiles import ProfileManager
 from .core.providercfg import ProviderConfigManager
 from .core.installs import ServiceInstaller
@@ -27,6 +27,7 @@ from .db.database import Database
 from .db.migrations import apply_migrations
 from .events.bus import EventBus
 from .providers.llm.mock import MockLLM
+from .admin_token import AdminTokenUnreadable, posture_note, resolve_admin_token
 from .providers.llm.ollama import OllamaLLM
 from .providers.registry import ProviderRegistry
 from .providers.stt import build_stt
@@ -56,6 +57,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = settings
         data_dir = Path(settings.data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
+        # ADR-070: an unset LF_ADMIN_TOKEN used to mean "admin API is open", while
+        # docker-compose published the port on every interface — so a working box was an
+        # open box, and the only record of that was a log line nobody reads. Now the
+        # token is resolved for every route the same way (LF_ADMIN_TOKEN, then
+        # data_dir/admin_token, then a generated one), before a single request is served.
+        # Unauthenticated admin access still exists, but only if it was asked for.
+        try:
+            token, token_source = resolve_admin_token(settings)
+        except AdminTokenUnreadable as exc:
+            log.error("%s", exc)
+            raise
+        settings.admin_token = token
+        app.state.admin_token_source = token_source
+        note = posture_note(token_source, data_dir)
+        if token_source in ("none", "generated"):
+            log.warning("%s", note)  # both are postures the operator should notice
+        else:
+            log.info("%s", note)
         db = Database(settings.db_path or (data_dir / "locfinch.db"))
         await db.connect()
         applied = await apply_migrations(db)
@@ -105,20 +124,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.install_tasks: dict = {}
         app.state.installer = ServiceInstaller(app.state.provider_cfg, app.state, settings)
         await app.state.provider_cfg.resync(app.state)
-        # Home Assistant (Phase 7): REST + WebSocket state_changed push. Only when configured.
-        # The WS subscriber task starts on first HA route use (lazy) to keep boot quiet.
-        app.state.ha = HAClient(settings.ha_url, settings.ha_token) if settings.ha_url else None
-        if app.state.ha:
-            log.info("Home Assistant integration enabled: %s (domains: %s; WS push on first use)",
-                     settings.ha_url, ",".join(settings.ha_allowed_domains))
+        # Home Assistant (Phase 7): REST + WebSocket state_changed push. The connection
+        # may come from the environment or from the Integrations page (app_settings row
+        # 'home_assistant'), and the saved row wins per field — ADR-094. The WS
+        # subscriber task starts on first HA route use (lazy) to keep boot quiet.
+        app.state.ha_saved = await haconn.read_saved(db, app.state.secrets)
+        ha_cfg = haconn.of(app.state)
+        app.state.ha = haconn.build_client(ha_cfg)
+        haconn.log_startup(ha_cfg, settings)
         app.state.orchestrator = TurnOrchestrator(app.state.profiles, app.state.bus, registry, db=db, state=app.state)
         import asyncio as _asyncio
         app.state.loop = _asyncio.get_running_loop()
         app.state.pulls: dict = {}
         app.state.pull_tasks: dict = {}
         app.state.webrtc: dict = {}
-        if not settings.admin_token:
-            log.warning("LF_ADMIN_TOKEN not set: admin API is unauthenticated (dev mode)")
+        # ADR-074's rule in the voice path: the WebRTC orphan timers are tasks with a
+        # ten-second sleep in them, and a task nobody kept can be collected mid-sleep —
+        # which would leave a closed tab's microphone open with nothing scheduled to
+        # shut it. The app holds the timers here and cancels them at shutdown.
+        app.state.orphan_checks: set = set()
         # ADR-023: a session whose browser went away mid-call has nobody left to hang
         # up, so it is torn down on the same path as POST /sessions/{id}/close once it
         # has been abandoned for LF_SESSION_DISCONNECTED_TTL_S (0 = reaper disabled).
@@ -155,9 +179,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 task.cancel()
             for task in app.state.install_tasks.values():
                 task.cancel()
+            for task in list(app.state.orphan_checks):
+                # Shutdown closes every peer connection a few lines below, so an
+                # orphan timer still asleep must not be left to fire afterwards.
+                task.cancel()
             for sid in list(app.state.webrtc):
                 await routes_webrtc.close_webrtc(app.state, sid)
             app.state.orchestrator.cancel_session_all()
+            # The last turn's metrics ride on a best-effort task; give it a moment to
+            # land before the database closes, or the history loses a real turn.
+            await app.state.orchestrator.drain_audit_writes()
             await app.state.provider_cfg.shutdown_all()
             if getattr(app.state, "stt", None):
                 await app.state.stt.shutdown()
@@ -210,15 +241,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.get("/", include_in_schema=False)(static_index)
 
         # ADR-057: the addresses the app's own menu names are typed-resolvable,
-        # not only clickable. Round 42's decision deliberately left typed deep
+        # not only clickable. A past decision deliberately left typed deep
         # addresses as 404s ("click the menu"); a bookmark or a pasted link then
         # landed on nothing, which the maintainer keeps tripping into. The page lives
         # in the client's route table (frontend/src/App.tsx), so the server's job
         # here is only to hand back the app entry for those paths and let that
         # table pick the page - which also resolves the two renamed addresses
         # (/setup and the /home-assistant, /avatar aliases) through the client's
-        # own Navigate rules. This list is not a second truth: it is kept in step
-        # with the route table in App.tsx, so a page cannot be added on
+        # own Navigate rules. This list is not a second truth: test_page_addresses.py
+        # diffs it against the route table in App.tsx, so a page cannot be added on
         # one side and stay broken on the other. Anything NOT named here still
         # answers 404 - the bundle is not asked to pretend an unknown address is a page.
         PAGE_ROUTES = (

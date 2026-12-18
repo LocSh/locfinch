@@ -70,7 +70,7 @@ function Badge({ text, tone }: { text: string; tone?: 'ok' | 'warn' | 'bad' }) {
 // port, answer check, file and card the server says it will use.
 export const confirmCard = (p: InstallPlan) => (
   <div className="vf-card space-y-2">
-    <div className="text-xs uppercase tracking-wide text-zinc-500">
+    <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
       What the Install button will do — nothing has run yet
     </div>
     {p.mode === 'docker' && (
@@ -122,7 +122,7 @@ export const jobCard = (id: string, job: InstallJob) => {
   return (
     <div key={id} className="vf-card space-y-1">
       <Badge text={`${job.label} — ${chip[0]}`} tone={chip[1]} />
-      <div className="text-xs text-zinc-500">started {job.started_at ? new Date(job.started_at).toLocaleString() : ''}</div>
+      <div className="text-xs text-[var(--vf-ink-dim)]">started {job.started_at ? new Date(job.started_at).toLocaleString() : ''}</div>
       {job.steps?.map((s, i) => (
         <div key={i} className="text-xs text-zinc-400">
           <span className="font-mono">{s.step}</span>: {s.ok ? 'ok' : 'no'} — {s.detail}

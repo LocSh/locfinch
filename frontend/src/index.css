@@ -1,11 +1,11 @@
 @import "tailwindcss";
 
-/* LocFinch design contract: this file is the palette, and the only one.
+/* LocFinch design contract: the maintainer's design note is the source of truth.
    Token names, the type scale and the component-class vocabulary below are
    the ones the pages compose; nothing here invents a second palette. */
 
 @theme {
-  /* palette — black, blue, orange, taken from the brand art (ADR-049): the
+  /* palette — black, blue, orange, taken from the maintainer's art (ADR-049): the
      art's own hues are the dark ground, a blue ring and an orange finch. The
      hexes below are those hues lifted to tints body text can read on the dark
      base, never the art's raw values (measured over frontend/public/brand/:
@@ -326,7 +326,13 @@ body {
   padding: 0 14px 14px;
 }
 
-/* status pills: dot + label, 11px uppercase, one tone per state */
+/* status pills: dot + label, 11px uppercase, one tone per state.
+   They wrap. Measured at a phone width (390 CSS px), the longest chip this app
+   writes is a full sentence on the Conversation Inspector, and `white-space:
+   nowrap` made the whole document 963 px wide -- a horizontal scrollbar on a
+   page whose whole job is telling you what went wrong. A wrapped pill is
+   readable; a clipped-off sentence is not. The radius is clamped by the box, so
+   a two-line pill still renders as a stadium, not a broken curve. */
 .vf-chip-ok,
 .vf-chip-warn,
 .vf-chip-err,
@@ -335,6 +341,7 @@ body {
   align-items: center;
   gap: 6px;
   min-height: 22px;
+  max-width: 100%;
   padding-inline: 10px;
   padding-block: 3px;
   border-radius: 999px;
@@ -344,7 +351,8 @@ body {
   line-height: 1.2;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
@@ -376,6 +384,20 @@ body {
 .vf-chip-idle {
   color: var(--vf-idle);
   background-color: var(--vf-panel);
+}
+
+/* A chip that is a control, not a label. The expression pills on the Voice page
+   are <button>s, and measured in a real browser they were 22 px tall -- under
+   the 24 px minimum target size (WCAG 2.2 AA) on a page you use while you are
+   talking and not looking at the screen. Only buttons grow, so a status label
+   keeps its 22 px line height, and it grows by padding rather than new type. */
+button.vf-chip-ok,
+button.vf-chip-warn,
+button.vf-chip-err,
+button.vf-chip-idle {
+  min-height: 36px;
+  padding-inline: 12px;
+  cursor: pointer;
 }
 
 /* actions: verbs, accent-bordered, 40px tall, keyboard reachable */
@@ -443,6 +465,81 @@ body {
 
 .vf-btn-danger:where(button):hover {
   background-color: color-mix(in oklab, var(--vf-err) 14%, var(--vf-panel));
+}
+
+/* the small controls: a checkbox, a radio, a slider. Measured in a browser at
+   13x13 and 320x16, which is under the 24px minimum target size (WCAG 2.2 AA
+   2.5.8): the .vf-btn rules above already hold actions at 40px, so a box you have
+   to hit with a thumb on a phone being 13px was an inconsistency, not a choice.
+   The palette's own accent fills them, so a checked box still reads as this app.
+   The width has to be a floor, not just a setting: re-measured at a 390px phone
+   width these boxes came back 13x24 and 15x24, because a checkbox in a flex row is
+   a flex item and the label beside it squeezed it back down. min-width/flex:none
+   is what makes 24px true at every width this app is read at. */
+/* WCAG 2.4.1 "Bypass Blocks": the menu is eighteen links long, so the skip link
+   in App.tsx is the first thing a keyboard user meets. It is parked off-screen
+   rather than display:none -- a hidden-until-focused link is still in the tab
+   order and still read by a screen reader, which is the point of it. Once
+   focused it is an ordinary 40px action in the palette's own accent. (ADR-089) */
+.vf-skip {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 50;
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--vf-accent);
+  color: var(--vf-bg);
+  font-weight: 600;
+}
+
+.vf-skip:focus {
+  left: 12px;
+  top: 12px;
+}
+
+/* A key a person is told to press has to look like a key. The shortcut legend on
+   the accessibility page used to name the space bar as a literal space character,
+   which prints as nothing at all -- the instruction read " (hold)". (ADR-089) */
+.vf-kbd {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--vf-line);
+  border-radius: 5px;
+  background: var(--vf-panel-hi);
+  color: var(--vf-ink);
+  font-family: var(--vf-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+/* A link that stands on its own line is a target; a link inside a sentence is a
+   word, and WCAG 2.2 AA 2.5.8 exempts only the second. The set-up wizard had both
+   kinds at 16 px tall; the inline one stays the size of the sentence around it and
+   the standalone ones get the floor this app already holds elsewhere. (ADR-089) */
+.vf-link-line {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  flex: none;
+  accent-color: var(--vf-accent);
+}
+
+input[type="range"] {
+  min-height: 24px;
+  accent-color: var(--vf-accent);
 }
 
 /* configuration rows: plain-language label, mono value */

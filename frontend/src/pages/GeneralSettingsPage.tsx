@@ -7,6 +7,18 @@ function gib(n: number): string {
   return `${(n / 1e9).toFixed(2)} GB`
 }
 
+// ADR-070: "admin token required" is not one fact. Whether the operator set the token or
+// the box made one up on its first run decides where they have to go looking for it, so
+// the chip names the source the server reported rather than implying a setting exists.
+function accessText(sys: SystemStatus | null): string {
+  if (!sys) return 'not read'
+  if (sys.auth !== 'token') return 'open — LF_ALLOW_UNAUTHENTICATED'
+  if (sys.auth_source === 'generated') return 'admin token required — this server generated one on its first run'
+  if (sys.auth_source === 'file') return 'admin token required — read from the server data folder'
+  if (sys.auth_source === 'env') return 'admin token required — from LF_ADMIN_TOKEN'
+  return 'admin token required'
+}
+
 export default function GeneralSettingsPage() {
   const [sys, setSys] = useState<SystemStatus | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -149,7 +161,7 @@ export default function GeneralSettingsPage() {
         <div className="flex flex-wrap gap-2 justify-end">
           {err && <span className="vf-chip-err">backend read failed</span>}
           <span className={sys ? (sys.auth === 'token' ? 'vf-chip-ok' : 'vf-chip-warn') : 'vf-chip-idle'}>
-            access: {sys ? (sys.auth === 'token' ? 'admin token required' : 'dev mode — no token set') : 'not read'}
+            access: {accessText(sys)}
           </span>
           <span className={sys?.tts ? 'vf-chip-ok' : 'vf-chip-idle'}>
             spoken replies: {sys?.tts ? sys.tts.engine : sys ? 'off' : 'not read'}
@@ -177,7 +189,7 @@ export default function GeneralSettingsPage() {
             <div className="vf-kv">
               <div>version <span className="font-mono">{sys.version}</span></div>
               <div>event protocol <span className="font-mono">{sys.event_protocol}</span></div>
-              <div>access <span className="font-mono">{sys.auth === 'token' ? 'admin token required' : 'dev mode — no token set'}</span></div>
+              <div>access <span className="font-mono">{accessText(sys)}</span></div>
               <div>assistant reply engine <span className="font-mono">{sys.tts ? sys.tts.engine : 'off (no replies configured)'}</span></div>
               <div>speech-to-text engine <span className="font-mono">{sys.stt ? `${sys.stt.engine} · ${sys.stt.mode}` : 'off'}</span></div>
               <div>idle-session cleanup <span className="font-mono">{sys.session_reaper.on ? `${sys.session_reaper.ttl_s}s idle, checked every ${sys.session_reaper.sweep_s}s` : 'off'}</span></div>

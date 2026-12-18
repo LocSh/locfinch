@@ -80,6 +80,12 @@ function Shell() {
   const { status, sessionId, audioElRef } = useSession()
   return (
     <div className="min-h-screen bg-[var(--vf-bg)] text-[var(--vf-ink)]">
+      {/* WCAG 2.4.1 bypass blocks. The menu is eighteen links long, so every
+          page currently asks a keyboard user to walk the whole menu before it
+          answers anything. The first thing in the document is now a link that is
+          off-screen until it takes focus, and it moves focus to the main region.
+          (ADR-089) */}
+      <a className="vf-skip" href="#main">Skip to the page content</a>
       <header className="px-4 pb-4 mb-2 border-b border-[var(--vf-line)] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
@@ -89,13 +95,13 @@ function Shell() {
           </div>
           {status === 'connected' && sessionId
             ? (
-              <div className="flex items-center gap-2">
+              <div role="status" aria-live="polite" className="flex items-center gap-2">
                 <span className="vf-chip-ok">session live</span>
                 <span className="text-xs font-mono text-[var(--vf-ink-dim)]">{sessionId}</span>
               </div>
             )
             : (
-              <span className="text-xs text-[var(--vf-ink-dim)]">
+              <span role="status" aria-live="polite" className="text-xs text-[var(--vf-ink-dim)]">
                 no session open — the Talk page starts one
               </span>
             )}
@@ -117,7 +123,7 @@ function Shell() {
       </header>
       {/* downlink audio element lives at app level so replies keep playing on any page */}
       <audio ref={audioElRef} autoPlay className="hidden" />
-      <main className="flex-1 px-4 py-2">
+      <main id="main" tabIndex={-1} className="flex-1 px-4 py-2">
         <Routes>
           {/* the page a first-time visitor opens is the set-up wizard itself */}
           <Route path="/" element={<SetupPage />} />

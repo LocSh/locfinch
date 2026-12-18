@@ -167,7 +167,7 @@ const ROW_LABEL: Record<string, string> = {
 // A not-detected row ships its get-tool panel from the server; the UI only lays it out.
 const toolPanel = (row: Row) => row.get_tool && (
   <div className="vf-card space-y-2">
-    <div className="text-xs uppercase tracking-wide text-zinc-500">Get this tool</div>
+    <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">Get this tool</div>
     {row.get_tool.pip && <div className="font-mono text-xs text-[var(--vf-ok)] break-wrap">{row.get_tool.pip}</div>}
     {row.get_tool.docker && <div className="font-mono text-xs text-[var(--vf-ok)] break-wrap">{row.get_tool.docker}</div>}
     {row.get_tool.compose && <pre className="font-mono text-xs bg-zinc-950 rounded-md p-2 break-wrap">{row.get_tool.compose}</pre>}
@@ -525,7 +525,7 @@ export default function ProvidersPage() {
   return (
     <div className="vf-page space-y-4">
       <div className="vf-hero space-y-2">
-        <span className="text-2xl font-semibold text-zinc-100">AI Providers</span>
+        <h1 className="text-2xl font-semibold text-zinc-100">AI Providers</h1>
         <p className="text-sm text-zinc-400">
           Speech-to-text, language models and text-to-speech are configured here — not in the environment.
           Each category can hold several saved setups; one of them is the default the assistant uses. A
@@ -541,7 +541,7 @@ export default function ProvidersPage() {
 
       {net && (
         <div className="space-y-3">
-          <div className="text-xs uppercase tracking-wide text-zinc-500">
+          <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
             Detected on this network — scanned {net.scan.scanned_at} ({net.scan.timeout_s}s per probe; read-only, nothing was changed)
           </div>
           <div className="vf-grid">
@@ -560,14 +560,14 @@ export default function ProvidersPage() {
           // thinking and speaking apart at a glance; the heading above each one
           // names it in words, so the colour is a second signal, not the only one.
           <div key={cat.key} className={`vf-card vf-card-cat-${cat.key} space-y-3`}>
-            <div className="text-xs uppercase tracking-wide text-zinc-500">{cat.title}</div>
+            <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">{cat.title}</div>
             <div className="text-sm text-zinc-300">
               Default: {def ? `${def.name} (${def.label})` : 'none configured in the app — whatever the environment set is used, if anything'}
             </div>
 
             {cat.key === 'tts' && presets && (
               <div className="vf-card space-y-2">
-                <div className="text-xs uppercase tracking-wide text-zinc-500">Voice presets you can name (verified lists)</div>
+                <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">Voice presets you can name (verified lists)</div>
                 {presets.tts.kokoro.map((v) => (
                   <div key={v.id} className="vf-field">
                     <span className="font-mono">{v.id}</span>
@@ -616,8 +616,8 @@ export default function ProvidersPage() {
                     {cfg.fields.voice != null && <Badge text={`voice: ${cfg.fields.voice}`} />}
                     {cfg.has_credentials ? <Badge text="key configured" tone="ok" /> : <Badge text={cfg.local ? 'no key needed' : 'no key yet'} tone={cfg.local ? undefined : 'warn'} />}
                     {t && <Badge text={t.ok ? `tested ok${t.latency_ms != null ? ` ${t.latency_ms} ms` : ''}` : 'test failed'} tone={testTone(t)} />}
-                    {t && <span className="text-xs text-zinc-500">{t.detail}{t.at ? ` · tested ${new Date(t.at).toLocaleString()}` : ''}</span>}
-                    {!t && <span className="text-xs text-zinc-500">not tested yet</span>}
+                    {t && <span className="text-xs text-[var(--vf-ink-dim)]">{t.detail}{t.at ? ` · tested ${new Date(t.at).toLocaleString()}` : ''}</span>}
+                    {!t && <span className="text-xs text-[var(--vf-ink-dim)]">not tested yet</span>}
                     {cfg.selected && <Badge text="default" tone="ok" />}
                     {testing[cfg.id] && <Badge text="testing…" tone="warn" />}
                     <button onClick={() => testOne(cfg)} className="vf-btn text-xs">Test</button>
@@ -628,7 +628,7 @@ export default function ProvidersPage() {
 
                   {isOpened && (
                     <div className="vf-card space-y-3">
-                      <div className="text-xs uppercase tracking-wide text-zinc-500">Edit {cfg.name}</div>
+                      <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">Edit {cfg.name}</div>
                       {fieldsOf(cfg.provider_type, cfg.kind).map((f) => {
                         const rows = f === 'voice' && cfg.kind === 'tts'
                           ? voiceField(cardVoices, cfg.provider_type, presets?.tts)
@@ -646,7 +646,7 @@ export default function ProvidersPage() {
                           <label className="block flex items-center gap-2 text-xs">
                             <span className="text-zinc-400">{FIELD_LABEL[f] ?? f}
                               {f === 'speed' ? (
-                                <span className="block text-zinc-500 text-xs">
+                                <span className="block text-[var(--vf-ink-dim)] text-xs">
                                   how fast it speaks; 1 is its normal pace — a setup without it runs at 1, so the box says so
                                 </span>
                               ) : null}
@@ -673,7 +673,7 @@ export default function ProvidersPage() {
                             />
                           </label>
                           {f === 'voice' && cfg.kind === 'tts' ? (
-                            <div className="flex items-center gap-2 text-xs text-zinc-500">
+                            <div className="flex items-center gap-2 text-xs text-[var(--vf-ink-dim)]">
                               <span>{voiceBusy ? 'asking this setup which voices it has…' : voiceNote ?? ''}</span>
                               {voiceBusy ? null : (
                                 <button type="button" className="vf-btn text-xs" onClick={() => loadCardVoices(cfg.id)}>ask again</button>
@@ -681,13 +681,13 @@ export default function ProvidersPage() {
                             </div>
                           ) : null}
                           {spell && spell !== typed ? (
-                            <div className="flex items-center gap-2 text-xs text-zinc-500">
+                            <div className="flex items-center gap-2 text-xs text-[var(--vf-ink-dim)]">
                               <span>{`this field says "${typed}"; this setup lists the same voice as "${spell}" — press use to take the spelling it answers to, then Save changes stores it`}</span>
                               <button type="button" className="vf-btn text-xs" onClick={() => setPatch((p) => ({ ...p, [f]: spell }))}>{`use "${spell}"`}</button>
                             </div>
                           ) : null}
                           {f === 'voice' && cfg.kind === 'tts' ? (
-                            <div className="text-xs text-zinc-500">
+                            <div className="text-xs text-[var(--vf-ink-dim)]">
                               {weightHint(cfg.provider_type, typed, presets?.tts,
                                 patch.voice_dir !== undefined
                                   ? String(patch.voice_dir)
@@ -702,6 +702,7 @@ export default function ProvidersPage() {
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs text-zinc-400">Credential (stored encrypted; blank is not accepted)</span>
                         <input
+                          aria-label="the replacement credential for this provider"
                           value={keyInput}
                           onChange={(e) => setKeyInput(e.target.value)}
                           className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-64"
@@ -714,17 +715,18 @@ export default function ProvidersPage() {
 
                       {cfg.kind === 'llm' && (
                         <div className="space-y-3">
-                          <div className="text-xs uppercase tracking-wide text-zinc-500">Models for {cfg.name}</div>
+                          <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">Models for {cfg.name}</div>
                           {modelsErr && <div className="text-sm text-[var(--vf-err)]">{modelsErr}</div>}
-                          {models?.length === 0 && <div className="text-sm text-zinc-500">No models installed here. Pull one below.</div>}
+                          {models?.length === 0 && <div className="text-sm text-[var(--vf-ink-dim)]">No models installed here. Pull one below.</div>}
                           {models?.map((m) => (
                             <div key={m.id} className="flex items-center gap-3 flex-wrap text-sm">
                               <span className="font-mono">{m.id}</span>
-                              <span className="text-zinc-500 text-xs">{m.size_bytes ? `${(m.size_bytes / 1e9).toFixed(1)} GB` : ''}</span>
+                              <span className="text-[var(--vf-ink-dim)] text-xs">{m.size_bytes ? `${(m.size_bytes / 1e9).toFixed(1)} GB` : ''}</span>
                             </div>
                           ))}
                           <div className="pt-2 border-t border-zinc-800 flex items-center gap-2 flex-wrap">
                             <input
+                              aria-label="the model name to pull"
                               value={pullName}
                               onChange={(e) => setPullName(e.target.value)}
                               placeholder="model name to pull (e.g. gemma3:1b)"
@@ -755,10 +757,11 @@ export default function ProvidersPage() {
 
             {oneClick.length ? (
               <div className="vf-card space-y-3">
-                <div className="text-xs uppercase tracking-wide text-zinc-500">
+                <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
                   One-click set-up for {cat.title} — pick one, read the card, then press Install
                 </div>
                 <select
+                  aria-label="which provider to install"
                   value={pick[cat.key] ?? ''}
                   onChange={(e) => setPick((p) => ({ ...p, [cat.key]: e.target.value }))}
                   className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-64"
@@ -802,8 +805,9 @@ export default function ProvidersPage() {
               }} className="vf-btn text-xs">Add provider</button>
               {adding === cat.key && (
                 <div className="vf-card space-y-3">
-                  <div className="text-xs uppercase tracking-wide text-zinc-500">New {cat.title.toLowerCase()} setup</div>
+                  <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">New {cat.title.toLowerCase()} setup</div>
                   <select
+                    aria-label="which kind of provider to add"
                     value={newType}
                     onChange={(e) => {
                       const next = e.target.value
@@ -844,12 +848,12 @@ export default function ProvidersPage() {
                       <label className="block flex items-center gap-2 text-xs">
                         <span className="text-zinc-400">{FIELD_LABEL[f] ?? f}
                           {rows.length ? (
-                            <span className="block text-zinc-500 text-xs">
+                            <span className="block text-[var(--vf-ink-dim)] text-xs">
                               what this service answers it has, and what its documentation names — pick one, or type your own below
                             </span>
                           ) : null}
                           {f === 'speed' ? (
-                            <span className="block text-zinc-500 text-xs">
+                            <span className="block text-[var(--vf-ink-dim)] text-xs">
                               how fast it speaks; 1 is its normal pace — the box starts there so a blank value is never a guess
                             </span>
                           ) : null}
@@ -879,7 +883,7 @@ export default function ProvidersPage() {
                         />
                       </label>
                       {f === 'voice' && cat.key === 'tts' ? (
-                        <div className="flex items-center gap-2 text-xs text-zinc-500">
+                        <div className="flex items-center gap-2 text-xs text-[var(--vf-ink-dim)]">
                           <span>{addBusy ? 'asking this service which voices it has…' : addNote ?? ''}</span>
                           {addBusy ? null : (
                             <button type="button" className="vf-btn text-xs" onClick={() => { askedNew.current = ''; askNewVoices() }}>ask this service directly</button>
@@ -887,13 +891,13 @@ export default function ProvidersPage() {
                         </div>
                       ) : null}
                       {spell && spell !== typed ? (
-                        <div className="flex items-center gap-2 text-xs text-zinc-500">
+                        <div className="flex items-center gap-2 text-xs text-[var(--vf-ink-dim)]">
                           <span>{`you typed "${typed}"; this service lists the same voice as "${spell}" — press use to take the spelling it answers to`}</span>
                           <button type="button" className="vf-btn text-xs" onClick={() => setNewFields((s) => ({ ...s, [f]: spell }))}>{`use "${spell}"`}</button>
                         </div>
                       ) : null}
                       {f === 'voice' && cat.key === 'tts' ? (
-                        <div className="text-xs text-zinc-500">
+                        <div className="text-xs text-[var(--vf-ink-dim)]">
                           {weightHint(newType, typed, presets?.tts, newFields.voice_dir ?? '')}
                         </div>
                       ) : null}
@@ -913,7 +917,7 @@ export default function ProvidersPage() {
                   <button onClick={addConfig} disabled={!newType || !newName} className="vf-btn disabled:opacity-40 text-sm">
                     Add setup
                   </button>
-                  <div className="text-xs text-zinc-500">
+                  <div className="text-xs text-[var(--vf-ink-dim)]">
                     Only the fields this provider type actually uses are offered; the server checks them when you save.
                   </div>
                 </div>

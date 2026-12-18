@@ -1,4 +1,4 @@
-// Shared page banner, per the page design: every page opens with vf-hero saying, in
+// Shared page banner — the maintainer's design note: every page opens with vf-hero saying, in
 // plain words, what the page is for and what it can do right now. The chips are
 // the caller's own reading of backend fields: this component never infers a
 // state, it only renders the {label, tone} pairs a page actually observed.

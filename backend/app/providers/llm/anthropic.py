@@ -185,26 +185,33 @@ class AnthropicLLM(LLMProvider):
 
         The streaming page says each event's data carries the same type as its SSE
         event name, so the data lines alone are enough to dispatch on."""
-        async with httpx.AsyncClient(timeout=timeout) as c:
-            async with c.stream("POST", f"{self.base_url}/v1/messages",
-                                headers=self._headers(), json=payload) as r:
-                if r.status_code in (401, 403):
-                    # 401 authentication_error / 403 permission_error on the errors
-                    # page; the key is never echoed, only the fact that it failed
-                    raise ProviderError("credential rejected by this endpoint")
-                if r.status_code != 200:
-                    body = (await r.aread()).decode("utf-8", "replace")
-                    raise ProviderError(f"HTTP {r.status_code}: {body[:300]}")
-                async for line in r.aiter_lines():
-                    if not line or not line.startswith("data:"):
-                        continue
-                    chunk = line[5:].strip()
-                    if not chunk:
-                        continue
-                    try:
-                        yield json.loads(chunk)
-                    except json.JSONDecodeError as exc:
-                        raise ProviderError("malformed SSE line from this endpoint") from exc
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as c:
+                async with c.stream("POST", f"{self.base_url}/v1/messages",
+                                    headers=self._headers(), json=payload) as r:
+                    if r.status_code in (401, 403):
+                        # 401 authentication_error / 403 permission_error on the errors
+                        # page; the key is never echoed, only the fact that it failed
+                        raise ProviderError("credential rejected by this endpoint")
+                    if r.status_code != 200:
+                        body = (await r.aread()).decode("utf-8", "replace")
+                        raise ProviderError(f"HTTP {r.status_code}: {body[:300]}")
+                    async for line in r.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        chunk = line[5:].strip()
+                        if not chunk:
+                            continue
+                        try:
+                            yield json.loads(chunk)
+                        except json.JSONDecodeError as exc:
+                            raise ProviderError("malformed SSE line from this endpoint") from exc
+        except httpx.HTTPError as exc:
+            # A refused or dropped connection is a provider failure the turn has to be
+            # able to name, like every other failure here -- not an exception that ends
+            # the reply in silence. Class name only: no URL, no key, into an event.
+            raise ProviderError(
+                f"request to this endpoint failed: {exc.__class__.__name__}") from exc
 
     # -- generation -----------------------------------------------------------
     def generate(self, messages: list[dict], *, model: str | None = None,

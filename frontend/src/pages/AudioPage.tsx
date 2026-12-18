@@ -228,6 +228,7 @@ export default function AudioPage() {
             <input
               value={sid}
               onChange={(e) => setSid(e.target.value.trim())}
+              aria-label="the session to watch"
               placeholder="session id (e.g. sess-…)"
               className="bg-zinc-950 border border-zinc-700 rounded-md px-3 py-2 text-sm font-mono w-64"
             />
@@ -264,7 +265,7 @@ export default function AudioPage() {
           <div className="text-[16px] font-semibold tracking-[-0.01em]">Devices &amp; levels (browser side)</div>
           <div>
             <div className="text-xs text-[var(--vf-ink-dim)] mb-1">Input device (applies the next time you enable the mic)</div>
-            <select value={inputDeviceId} onChange={(e) => setInputDevice(e.target.value)} className={selectCls}>
+            <select aria-label="the input device" value={inputDeviceId} onChange={(e) => setInputDevice(e.target.value)} className={selectCls}>
               <option value="">System default</option>
               {inputs.map((d) => (
                 <option key={d.deviceId} value={d.deviceId}>{d.label || `Microphone (${d.deviceId.slice(0, 8)}…)`}</option>
@@ -277,7 +278,7 @@ export default function AudioPage() {
           <div>
             <div className="text-xs text-[var(--vf-ink-dim)] mb-1">Output device (applies immediately to assistant audio)</div>
             {supportsSinkId() ? (
-              <select value={outputDeviceId} onChange={(e) => setOutputDevice(e.target.value)} className={selectCls}>
+              <select aria-label="the output device" value={outputDeviceId} onChange={(e) => setOutputDevice(e.target.value)} className={selectCls}>
                 <option value="">System default</option>
                 {outputs.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>{d.label || `Speakers (${d.deviceId.slice(0, 8)}…)`}</option>
@@ -293,6 +294,7 @@ export default function AudioPage() {
               Input gain (software, applied before sending): <span className="font-mono">{micGain.toFixed(2)}×</span>
             </div>
             <input
+              aria-label="input gain"
               type="range" min={0} max={2} step={0.05} value={micGain}
               onChange={(e) => setMicGain(parseFloat(e.target.value))}
               className="w-full max-w-xs accent-[var(--vf-accent)]"

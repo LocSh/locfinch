@@ -14,7 +14,8 @@ class Settings(BaseSettings):
     app_name: str = "LocFinch"  # shown as the OpenAPI/docs title (LF_APP_NAME)
     data_dir: Path = Field(default=Path("./data"))
     db_path: Path | None = None  # defaults to data_dir/locfinch.db
-    admin_token: str | None = None  # if unset, auth is disabled (dev mode, logged as warning)
+    admin_token: str | None = None  # bearer token for every admin route; unset = one is generated into data_dir/admin_token (ADR-070)
+    allow_unauthenticated: bool = False  # LF_ALLOW_UNAUTHENTICATED=true: no admin token at all (dev box on a trusted network; see app/admin_token.py)
     secret_key: str | None = None  # Fernet key; if unset, one is generated in data_dir
     log_level: str = "INFO"
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
@@ -22,11 +23,12 @@ class Settings(BaseSettings):
     llm_model: str = ""  # default LLM model when a profile names none; "" = first model Ollama lists
     static_dir: Path | None = None  # if set (e.g. built frontend/dist), served at /
     session_disconnected_ttl_s: int = 60  # abandoned-session teardown (ADR-023); 0 = disabled
+    ws_allow_session_token: bool = False  # LF_WS_ALLOW_SESSION_TOKEN=true: the control socket accepts the session's long-lived token in its address instead of a single-use pass (ADR-071)
     recording_max_sessions: int = 20  # recording retention (ADR-059, the maintainer's pick 2026-12-13): how many sessions keep their WAVs; 0 = keep every session's audio
     ice_turn_url: str | None = None  # optional TURN server (vf-turn compose profile)
     ice_turn_user: str | None = None
     ice_turn_pass: str | None = None
-    stt_engine: str = "faster_whisper"  # SHIPPED DEFAULT (ADR-058, chosen 2026-12-13 on measurements taken on the maintainer's machine): "" = STT off; mock = deterministic test engine; built-ins: mock, faster_whisper
+    stt_engine: str = "faster_whisper"  # SHIPPED DEFAULT (ADR-058, the maintainer's pick 2026-12-13, measured in docs/STT_EVALUATION.md): "" = STT off; mock = deterministic test engine; built-ins: mock, faster_whisper
     stt_model: str = ""  # engine model id; faster_whisper default: base.en
     tts_engine: str = "goldfinch"  # SHIPPED DEFAULT (ADR-058, ADR-037's measured recommendation): flockspeech Goldfinch — expressive, CPU-only, no weight download. piper = the neutral fallback; mock = 220 Hz tones (plumbing, NOT speech); "" = text only. Built-ins: mock, piper, kokoro, goldfinch
     tts_voice: str = ""  # "" = the engine's own default (goldfinch: flockspeech's "goldfinch"; piper: en_US-lessac-medium; kokoro: the server's default_voice)

@@ -26,9 +26,11 @@ from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSession
 from .auth import require_admin
 from ..core.audio import AudioInputPipeline, PcmSink
 from ..core.audio_out import PcmOutBuffer, AssistantAudioTrack
+from ..core import failurelog
 from ..core.recording import SessionRecorder
 from ..core.retention import sweep_once
 from ..core.speak import SpeakPipeline
+from ..providers.failures import human_cause
 from ..core.vad import SR, SileroVad, VadTask, resolve_vad_cfg
 from ..events.schemas import EventType, make_event
 
@@ -51,7 +53,7 @@ async def close_webrtc(app_state, session_id: str) -> None:
     if entry:
         # PeerConnection first: its transport resolves the futures our pump tasks
         # wait on, so stopping the tasks afterwards finds them done and asyncio never
-        # reports "Task was destroyed but it is pending!" (a known wart, logged rather than hidden).
+        # reports "Task was destroyed but it is pending!" .
         try:
             await entry["pc"].close()
         except Exception:
@@ -69,6 +71,13 @@ async def close_webrtc(app_state, session_id: str) -> None:
             await entry["vadtask"].stop()
         if entry.get("stt_task"):
             entry["stt_task"].cancel()
+        if entry.get("stt_warm"):
+            # A model load still in progress when the call went away: the load
+            # itself finishes in a worker thread and the model stays cached for
+            # the next call, but the task must not outlive this session.
+            entry["stt_warm"].cancel()
+        if entry.get("tts_warm"):
+            entry["tts_warm"].cancel()  # same reason: a weight load nobody asked for
         if entry.get("speak"):
             await entry["speak"].stop()
         entry["sink"].unsubscribe(entry["vad_q"])
@@ -91,6 +100,7 @@ async def _stt_worker(app_state, session_id: str, q: asyncio.Queue, stt,
     transcript is informational (words appear, no answer is generated); typed
     turns remain the explicit path.
     """
+    reported = False  # one error event per call; the log keeps every instance
     while True:
         ev = await q.get()
         session = app_state.sessions.get(session_id)
@@ -99,8 +109,28 @@ async def _stt_worker(app_state, session_id: str, q: asyncio.Queue, stt,
         gen = session.generation
         try:
             text = (await stt.transcribe(ev.audio)).strip()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - the call must outlive one bad segment
             log.warning("stt failed for session %s", session_id, exc_info=True)
+            if not reported:
+                # Silence here is indistinguishable from "it did not hear me", which
+                # sends a person repeating themselves into a dead engine. Say it once;
+                # after that the log carries each failure and the screen stays readable.
+                reported = True
+                msg = (f"speech recognition failed: "
+                       f"{human_cause(exc, 'the speech engine')}"
+                       f"; the detail is in the log")
+                app_state.bus.publish(make_event(
+                    EventType.PROVIDER_ERROR, session_id, generation_id=gen,
+                    # Words from app/providers/failures.py, not from the exception:
+                    # a class name tells a person nothing, and the exception's own
+                    # text can carry the endpoint URL. ADR-079 (say it once),
+                    # ADR-081 (name the stage), ADR-083 (name the cause safely).
+                    payload={"message": msg, "stage": "stt"},
+                ))
+                # And keep the same sentence where the Diagnostics page can answer
+                # "what broke an hour ago?" after this call is over (ADR-085).
+                failurelog.record(kind="provider.error", stage="stt",
+                                  session_id=session_id, message=msg)
             continue
         if not text:
             continue
@@ -134,7 +164,16 @@ async def _stt_worker(app_state, session_id: str, q: asyncio.Queue, stt,
 
 def schedule_webrtc_orphan_check(app_state, session_id: str, grace_seconds: float = 10.0) -> None:
     """After a control-WS disconnect, tear the PeerConnection down unless a WS
-    reconnects within the grace window (tab closed => no orphan mic stream)."""
+    reconnects within the grace window (tab closed => no orphan mic stream).
+
+    The timer sleeps for ten seconds, which is a long time to be a task nobody
+    owns: asyncio keeps only a weak reference to a task you created and dropped,
+    so if this one were collected the microphone of a closed tab would stay open
+    until the session reaper happened to notice. The app therefore holds it in
+    ``app.state.orphan_checks`` until it fires (ADR-074's rule, applied to the
+    voice path), and the lifespan shutdown cancels whatever is still waiting —
+    shutdown already closes every peer connection, so a timer must not be left to
+    run after the sessions and the database are gone."""
 
     async def check() -> None:
         await asyncio.sleep(grace_seconds)
@@ -144,7 +183,11 @@ def schedule_webrtc_orphan_check(app_state, session_id: str, grace_seconds: floa
                 await close_webrtc(app_state, session_id)
                 log.info("closed orphan webrtc for session %s (control ws gone)", session_id)
 
-    asyncio.get_running_loop().create_task(check())
+    # Both real callers are inside the app's own loop (the control-socket teardown),
+    # so app.state.loop is the same loop get_running_loop() would return here.
+    task = (getattr(app_state, "loop", None) or asyncio.get_running_loop()).create_task(check())
+    app_state.orphan_checks.add(task)
+    task.add_done_callback(app_state.orphan_checks.discard)
 
 
 def schedule_smart_barge(app_state, session, vad, start_sample: int,
@@ -208,6 +251,7 @@ async def offer(request: Request, body: OfferBody):
                                       session.vad_override))
     stt_q: asyncio.Queue | None = None
     stt_task: asyncio.Task | None = None
+    stt_warm: asyncio.Task | None = None
     if getattr(request.app.state, "stt", None) is not None:
         stt_q = asyncio.Queue(maxsize=4)  # bound memory; drop oldest on backlog
         # hands-free only when replies would actually be HEARD (voice replies
@@ -218,13 +262,32 @@ async def offer(request: Request, body: OfferBody):
         stt_task = asyncio.get_running_loop().create_task(
             _stt_worker(request.app.state, session.id, stt_q,
                         request.app.state.stt, speak_on))  # captured: a later swap cannot retarget this session
+        # The load of a lazy engine used to land inside the first segment the
+        # person said (measured 0.33-0.70 s for faster-whisper in the serving
+        # container -- see FasterWhisperSTT.warmup()). Starting it here puts that
+        # cost beside the browser's own connect, not in front of the first
+        # answer. It is not awaited: a slow or broken model must not hold up the
+        # offer, and the first transcribe() reports the real error.
+        stt_warm = asyncio.get_running_loop().create_task(
+            request.app.state.stt.warmup())
 
     speak = None
+    tts_warm: asyncio.Task | None = None
     if getattr(request.app.state, "tts", None) is not None:
         # Bus-driven: text deltas -> sentences -> TTS -> outbuf -> downlink.
         speak = SpeakPipeline(session.id, request.app.state.bus, sessions,
                               request.app.state.tts, outbuf)
         speak.start()
+        # Same argument as the speech warm-up above, now for the voice: a local
+        # engine binds its weights inside the first synthesis (measured in the
+        # serving container, two runs each -- Piper reached the first audio
+        # chunk in 334-378 ms cold against 72-89 ms warm, Goldfinch in 492-535 ms
+        # against 137-142 ms). Deliberately not awaited: a slow or missing
+        # weight must not hold up the answer, and the first synthesis raises the
+        # real error through the provider-failure path. For an engine with
+        # nothing local to load the call returns at once.
+        tts_warm = asyncio.get_running_loop().create_task(
+            request.app.state.tts.warmup())
 
     barge_tasks: set[asyncio.Task] = set()  # pending smart-barge timers (cancelled on close)
 
@@ -278,25 +341,37 @@ async def offer(request: Request, body: OfferBody):
         if state in ("failed", "closed"):
             await close_webrtc(request.app.state, session.id)
 
+    def pieces() -> dict:
+        """Everything this call owns, in the shape close_webrtc() expects.
+
+        One shape for two paths: the normal registration and the teardown of a
+        negotiation that failed part-way. Writing the two lists separately is
+        how pieces got left running against a call nobody connected to.
+        """
+        return {
+            "pc": pc, "sink": sink, "holder": holder, "vad_q": vad_q, "vadtask": vadtask,
+            "stt_task": stt_task, "stt_warm": stt_warm, "speak": speak,
+            "tts_warm": tts_warm,
+            "out_track": out_track, "outbuf": outbuf, "barge_tasks": barge_tasks,
+        }
+
     try:
         await pc.setRemoteDescription(RTCSessionDescription(sdp=body.sdp, type="offer"))
         answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
     except Exception as exc:
-        try:
-            await pc.close()
-        except Exception:
-            pass
+        # The offer was bad, but the STT worker, the model warm-up and the speak
+        # pipeline were already started above. Register them and use the single
+        # teardown path, so a failed negotiation cannot leave tasks running
+        # against a call that never happened (orphan-task family).
+        request.app.state.webrtc[session.id] = pieces()
+        await close_webrtc(request.app.state, session.id)
         raise HTTPException(400, f"SDP negotiation failed: {exc}")
 
     existing = request.app.state.webrtc.get(session.id)
     if existing:  # one PC per session; replace cleanly
         await close_webrtc(request.app.state, session.id)
-    request.app.state.webrtc[session.id] = {
-        "pc": pc, "sink": sink, "holder": holder, "vad_q": vad_q, "vadtask": vadtask,
-        "stt_task": stt_task, "speak": speak, "out_track": out_track, "outbuf": outbuf,
-        "barge_tasks": barge_tasks,
-    }
+    request.app.state.webrtc[session.id] = pieces()
     return AnswerBody(sdp=pc.localDescription.sdp, session_id=session.id)
 
 

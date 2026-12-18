@@ -231,7 +231,10 @@ export default function VoicePage() {
             below is what the backend reports right now.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 justify-end">
+        {/* The chips below change on their own -- a session opens, a mic goes live,
+            a voice comes up -- and a reader who cannot see the colour shift gets no
+            other signal, so the row is a polite live region. (ADR-089) */}
+        <div role="status" aria-live="polite" className="flex flex-wrap gap-2 justify-end">
           <span className={status === 'connected' ? 'vf-chip-ok' : status === 'closed' ? 'vf-chip-err' : 'vf-chip-idle'}>
             session: {status}
           </span>
@@ -261,13 +264,13 @@ export default function VoicePage() {
               </button>
             )}
           </div>
-          <div className="text-xs text-[var(--vf-ink-dim)]">
+          <div role="status" aria-live="polite" className="text-xs text-[var(--vf-ink-dim)]">
             mic: {micState}
             {micState === 'live' && (speaking ? ' · you appear to be speaking' : ' · listening for your speech')}
             {status === 'connected' && sess && <> · policy this session started with: profile {sess.profile_id}, interruption {sess.interruption_mode}</>}
           </div>
-          {micError && <div className="text-sm text-[var(--vf-warn)]">mic problem: {micError}</div>}
-          {error && <div className="text-sm text-[var(--vf-err)]">session problem: {error}</div>}
+          {micError && <div role="alert" className="text-sm text-[var(--vf-warn)]">mic problem: {micError}</div>}
+          {error && <div role="alert" className="text-sm text-[var(--vf-err)]">session problem: {error}</div>}
         </div>
 
         {/* (a) say it — the composer; its primary action is "Send" */}
@@ -288,6 +291,7 @@ export default function VoicePage() {
               if (e.key === 'ArrowLeft') setCaret(Math.max(0, caretHere - 1))
               if (e.key === 'ArrowRight') setCaret(Math.min(input.length, caretHere + 1))
             }}
+            aria-label="what to say"
             placeholder="Type what you want to say, then send it…"
             className="w-full bg-zinc-950 border border-zinc-700 rounded-md px-3 py-2 text-sm"
           />
@@ -328,6 +332,7 @@ export default function VoicePage() {
               <div className="flex items-center gap-2 flex-wrap text-sm">
                 <span className="text-[var(--vf-ink-dim)]">this conversation answers in</span>
                 <select
+                  aria-label="the voice this conversation answers in"
                   value={spell ?? voice}
                   onChange={(e) => setVoice(e.target.value)}
                   className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-64"

@@ -3,7 +3,7 @@
 Canonical assistant audio is 16 kHz mono s16le (what TTS engines emit). The
 WebRTC track converts each 20 ms frame to 48 kHz stereo via linear
 interpolation (1:3) and feeds aiortc's Opus encoder packed s16 — the same
-frame discipline proven against a loopback WebRTC client in development (one interleaved plane,
+frame discipline proven in tools/webrtc_loopback.py (one interleaved plane,
 3840 bytes per stereo 960-sample frame).
 
 When the buffer is empty the track emits silence (it must keep producing

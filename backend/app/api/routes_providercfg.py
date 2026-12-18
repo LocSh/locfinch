@@ -8,12 +8,15 @@ transcribed/synthesized/generated — not merely that a URL answered.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .auth import require_admin
 from ..core.providercfg import ProviderConfigDoc, ProviderConfig, SPEC, spec_payload
 
+log = logging.getLogger("locfinch.providers")
 router = APIRouter(dependencies=[Depends(require_admin)])
 
 FIELDS = ("endpoint", "model", "voice", "voice_dir", "language", "speed",
@@ -141,6 +144,8 @@ async def add_config(body: AddBody, kind: str, request: Request) -> dict:
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     await mgr.resync(request.app.state)
+    if body.api_key:
+        log.info("credential stored for %s/%s at creation", kind, cfg.id)
     return _public(cfg)
 
 
@@ -213,6 +218,8 @@ async def set_credential(body: CredBody, kind: str, config_id: str, request: Req
     await mgr.store(cfg.model_copy(update={"has_credentials": True}))
     await mgr._retire(config_id)  # next resolve rebuilds with the new key
     await mgr.resync(request.app.state)
+    # The audit line names which configuration gained a credential — never the value.
+    log.info("credential stored for %s/%s", kind, config_id)
     return {"has_credentials": True, "id": config_id}
 
 
@@ -227,12 +234,13 @@ async def remove_credential(kind: str, config_id: str, request: Request) -> dict
     await mgr.store(cfg.model_copy(update={"has_credentials": False}))
     await mgr._retire(config_id)
     await mgr.resync(request.app.state)
+    log.info("credential removed for %s/%s", kind, config_id)
     return {"has_credentials": False, "id": config_id}
 
 
 @router.post("/providers/configs/{kind}/{config_id}/credential/reveal")
 async def reveal_credential(body: RevealBody, kind: str, config_id: str,
-                            request: Request) -> dict:
+                            request: Request, response: Response) -> dict:
     """One explicit reveal, for the moment a user must re-copy a value.
 
     Honest scope: the value travels to the browser for this response only; the
@@ -249,6 +257,10 @@ async def reveal_credential(body: RevealBody, kind: str, config_id: str,
     value = await mgr._reveal(config_id, kind)
     if value is None:
         raise HTTPException(404, f"no credential set for {config_id}")
+    # Belt against a browser or intermediary caching a response that holds a secret.
+    response.headers["Cache-Control"] = "no-store"
+    # Logged, never with the value: who was shown a credential is the part worth keeping.
+    log.info("credential shown for %s/%s", kind, config_id)
     return {"value": value, "shown_once": True,
             "note": "shown for this response only; the app keeps no client-side copy"}
 

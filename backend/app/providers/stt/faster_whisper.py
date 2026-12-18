@@ -1,10 +1,19 @@
 """faster-whisper segment adapter (BATCH transcription, honestly labeled).
 
-Not streaming: a transcript appears ~0.3-0.5 s after a speech segment ends
-(measured on the maintainer's machine). Requires the optional package:
+Not streaming: a transcript appears only after the whole VAD segment is decoded.
+Measured in the serving container (docs/STT_EVALUATION.md) that the
+decode costs 0.15-0.28 s and barely depends on how long the segment was -- 2.13 s
+of audio in 0.15-0.28 s, 8 s of audio in 0.23-0.28 s. What used to look like a
+slow first segment was mostly something else: loading the model, 0.33-0.70 s,
+which this adapter paid inside the first transcribe() until ADR-090 moved it to
+session setup (see warmup()). Each call logs its own audio length and decode
+time, so "why was that transcript slow?" has an answer on the record. Requires
+the optional package:
     pip install faster-whisper
-and downloads its model weights on first use (from Hugging Face). Enable
-with LF_STT_ENGINE=faster_whisper (default off; engine choice is the maintainer's).
+and downloads its model weights on first use (from Hugging Face, into HF_HOME --
+the compose file points that at the data volume so they are not re-downloaded).
+Engine choice is the maintainer's; faster_whisper is the shipped default (ADR-058) and
+an empty LF_STT_ENGINE turns speech recognition off.
 
 The maintainer reported transcripts inventing speech that was never said
 ("Okay. Okay. All right. ... Bye. Bye. Bye...") — the well-known Whisper
@@ -31,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 
 import numpy as np
 
@@ -160,6 +170,35 @@ class FasterWhisperSTT(SegmentSTT):
                              self.model_id, self.compute_type)
         return self._model
 
+    async def warmup(self) -> bool:
+        """Load the model while the call is still being set up.
+
+        Measured in the serving container (base.en/int8 on CPU, the
+        weights already in the HF cache on the data volume): building the
+        WhisperModel object costs 0.33-0.70 s across two cold processes, and
+        the adapter paid it *inside* the first transcribe() -- the first thing
+        the person said. Warming only the decoder was measured too: the
+        first-decode penalty after a build is about 30-100 ms, and a warm-up
+        built out of silence is worth nothing at all (2-22 ms, because
+        vad_filter runs first and returns at once when it hears no speech, so
+        the decoder never runs). So the load is the only part worth moving.
+
+        Returning False is not fatal: the first transcribe() will try again and
+        report the real failure where a person can see it.
+        """
+        if self._model is not None:
+            return True
+        t0 = time.perf_counter()
+        try:
+            await self._get_model()
+        except Exception as exc:  # a warm-up must never be the reason a call fails
+            log.warning("stt warm-up could not load %s (%s); the first segment "
+                        "will try again", self.model_id, exc)
+            return False
+        log.info("stt warm-up: %s (%s, cpu) ready in %.2f s",
+                 self.model_id, self.compute_type, time.perf_counter() - t0)
+        return True
+
     async def transcribe(self, pcm16_mono_16k: bytes) -> str:
         model = await self._get_model()
         samples = len(pcm16_mono_16k) // 2
@@ -175,8 +214,28 @@ class FasterWhisperSTT(SegmentSTT):
         audio = np.frombuffer(pcm16_mono_16k, dtype=np.int16).astype(np.float32) / 32768.0
 
         def _run() -> str:
+            # Why this line exists: a mid-round guess about "why did that
+            # transcript take three seconds" once went into a docstring and
+            # turned out to be wrong, and no log had the number. So record the
+            # wall time against the audio length on every call. No transcript
+            # text: log lines are readable by anyone holding the admin token,
+            # and this is speech the person said, not metadata.
+            #
+            # What the numbers say now (serving container, base.en /
+            # int8, 16 vCPUs, three runs each): 0.15-0.16 s for 2 s of audio,
+            # 0.20 s for 4 s, 0.23-0.28 s for 8 s, so roughly 30-80 ms per
+            # audio-second. The earlier published claim this replaces -- "0.17
+            # to 0.31 s steady, 1.0 to 3.5 s for the first segment a session
+            # decodes" -- is NOT reproduced here, and the reason matters: this
+            # span times the DECODE only. The model load that used to delay the
+            # first sentence (0.33-0.70 s, moved to session setup in ADR-090)
+            # happens above it in transcribe(), where no log line covered it.
+            # The upper end of that old range came from a different machine and
+            # is still unexplained; it is recorded as such in the maintainer's known-issues list.
+            t0 = time.perf_counter()
             segments, _info = self._decode(model, audio)
             kept: list[str] = []
+            dropped = 0
             prev_text = ""
             for seg in segments:
                 text = seg.text.strip()
@@ -194,11 +253,21 @@ class FasterWhisperSTT(SegmentSTT):
                 )
                 if not ok:
                     self.rejected_segments += 1
+                    dropped += 1
                     log.info("stt dropped whisper segment (%.2f s): %s",
                              float(seg.end) - float(seg.start), reason)
                     continue
                 kept.append(text)
                 prev_text = text
+            # Timed AFTER the loop, not after _decode(): model.transcribe() hands
+            # back a lazy generator, so the decoding happens while the loop above
+            # pulls segments from it. (The first version of this line timed the
+            # call only and reported 4 ms for 4.5 s of audio, which was false.)
+            decode_ms = round((time.perf_counter() - t0) * 1000)
+            log.info("stt decoded %.2f s of audio in %d ms (cpu/%s, %d whisper "
+                     "segment(s), guard kept %d, dropped %d)",
+                     samples / 16000, decode_ms, self.compute_type,
+                     len(kept) + dropped, len(kept), dropped)
             # all rejected -> "" : the pipeline treats that as no speech, not a fake turn
             return " ".join(kept).strip()
 

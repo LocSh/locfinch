@@ -8,7 +8,7 @@ sound tags ignored). Engine contract: flockspeech emits float32 mono @ 24 kHz;
 AudioChunk PCM is s16le mono at the internal 16 kHz downlink rate — resampled
 here with the libav resampler (same converter as the mic uplink and Piper).
 
-Latency measured on the maintainer's machine through the product path:
+Latency measured on this box through the product path (docs/TTS_BENCHMARKS.md):
 engine init ~0.3 s, first sentence ~1.1 s cold, warm ack TTFA ~27 ms,
 expressive multi-sentence TTFA ~37 ms, RTF ~0.03 (speech generated ~33x faster
 than real time on CPU only; no GPU of any kind is used or needed).
@@ -92,6 +92,27 @@ class GoldfinchTTS(TTSProvider):
             log.info("goldfinch voice %s loaded in %.2f s", v,
                      asyncio.get_running_loop().time() - t0)
             return self._voices[v]
+
+    async def warmup(self) -> bool:
+        """Load the default voice before the first reply has to wait for it.
+
+        Weights ship inside the flockspeech wheel, so there is no download here
+        -- only the model load _ensure() logs (0.21 s for "goldfinch" in the
+        serving container). That load is part of, but not all of, the cold
+        penalty: first audio chunk measured 492-535 ms cold against 137-142 ms
+        warm. Something like 150-185 ms of that gap is spent elsewhere in the
+        first synthesis -- the phonemizer initialises its backend there once
+        (it logs exactly one line, before the first chunk of the first
+        synthesis, and never again) -- but that split has not been timed on its
+        own, so it is stated as unmeasured rather than booked as saved.
+        """
+        try:
+            await self._ensure(self.default_voice)
+        except Exception as exc:  # a warm-up must never be the reason a call fails
+            log.warning("goldfinch warm-up could not load %s (%s); the first "
+                        "reply will try again", self.default_voice, exc)
+            return False
+        return True
 
     async def test(self) -> HealthReport:
         try:

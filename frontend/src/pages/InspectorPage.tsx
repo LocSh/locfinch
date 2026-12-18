@@ -9,7 +9,7 @@ const ms = (ts: string): number => Date.parse(ts)
 
 export default function InspectorPage() {
   const s = useSession()
-  const { status, micState, thinking, liveReply, speaking, events, error } = s
+  const { status, micState, thinking, liveReply, events, error } = s
   const autoReply = s.autoReply
 
   const ev: Ev[] = events as Ev[]
@@ -81,11 +81,23 @@ export default function InspectorPage() {
         : heard.length && !autoReply
           ? { text: 'words heard, no answer started — spoken answers need a TTS engine; send the turn with the text you said', tone: 'warn' as 'warn' }
           : { text: 'waiting', tone: undefined as undefined }
-  const ttsStage = speaking
-    ? { text: `speaking — ${audioChunks} audio chunks delivered`, tone: 'ok' as 'ok' }
+  // ADR-086. This row used to read the LISTENER'S mic state (the `speaking` flag, set
+  // by user.speech_started) as if it described the assistant's voice, so it said
+  // "speaking" while the person was talking and the assistant was silent. The voice
+  // reports for itself now. The claim stays narrow: audio was produced for this
+  // reply and queued for the downlink. Nothing reports back from a browser speaker,
+  // so this row does not say anyone heard it.
+  const firstAudioMs = started !== null && speechStart !== null ? speechStart - started : null
+  const ttsStage = speechStart !== null
+    ? {
+      text: firstAudioMs === null
+        ? 'voice produced audio for this reply (whether it reached your speakers is not reported back)'
+        : `voice produced audio — first chunk ${fmt(firstAudioMs)} after the answer started (delivery to your speakers is not reported back)`,
+      tone: 'ok' as 'ok',
+    }
     : audioChunks > 0
       ? { text: `${audioChunks} chunks delivered — reply finished`, tone: 'ok' as 'ok' }
-      : { text: 'silent — no TTS engine, or no reply yet', tone: 'warn' as 'warn' }
+      : { text: 'no audio event for this reply — silent reply, or the voice stage died (see Provider trouble below)', tone: 'warn' as 'warn' }
 
 
   return (
@@ -99,7 +111,10 @@ export default function InspectorPage() {
             a conversation, then watch this page to see which stage is slow or failing.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 justify-end">
+        {/* Live region: this row exists precisely because its contents change on
+            their own. Without aria-live the change is silent to a screen reader.
+            (ADR-089) */}
+        <div role="status" aria-live="polite" className="flex flex-wrap gap-2 justify-end">
           {error && <span className="vf-chip-err">session read failed</span>}
           <span className={status === 'connected' ? 'vf-chip-ok' : 'vf-chip-err'}>session: {status}</span>
           <span className="vf-chip-idle">events read: {ev.length} · turn {cur || '—'}</span>
@@ -109,7 +124,7 @@ export default function InspectorPage() {
       </div>
 
       <div className="vf-stack">
-        {error && <div className="text-sm text-[var(--vf-err)]">{error}</div>}
+        {error && <div role="alert" className="text-sm text-[var(--vf-err)]">{error}</div>}
         {status !== 'connected' && (
           <div className="text-sm text-[var(--vf-ink-dim)]">
             Not connected — start a session on the Voice Studio and this inspector reads its live events.
@@ -120,19 +135,19 @@ export default function InspectorPage() {
         <div className="grid grid-cols-4 gap-x-4 gap-y-2 text-sm">
           <div className="vf-card space-y-2">
             <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)] mb-1">Microphone</div>
-            <span className={micState === 'live' ? 'vf-chip-ok' : 'vf-chip-idle'}>{micStage}</span>
+            <span role="status" aria-live="polite" className={micState === 'live' ? 'vf-chip-ok' : 'vf-chip-idle'}>{micStage}</span>
           </div>
           <div className="vf-card space-y-2">
             <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)] mb-1">Speech recognition</div>
-            <span className={chipCls(sttStage.tone)}>{sttStage.text}</span>
+            <span role="status" aria-live="polite" className={chipCls(sttStage.tone)}>{sttStage.text}</span>
           </div>
           <div className="vf-card space-y-2">
             <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)] mb-1">Language model</div>
-            <span className={chipCls(llmStage.tone)}>{llmStage.text}</span>
+            <span role="status" aria-live="polite" className={chipCls(llmStage.tone)}>{llmStage.text}</span>
           </div>
           <div className="vf-card space-y-2">
             <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)] mb-1">Text-to-speech</div>
-            <span className={chipCls(ttsStage.tone)}>{ttsStage.text}</span>
+            <span role="status" aria-live="polite" className={chipCls(ttsStage.tone)}>{ttsStage.text}</span>
           </div>
         </div>
 
@@ -146,7 +161,7 @@ export default function InspectorPage() {
                 </div>
               ))}
               <div>interruptions detected <span className="font-mono">{interruptions}</span></div>
-              <div>audio chunks <span className="font-mono">{audioChunks}</span></div>
+              <div>audio chunks over the control channel (the browser downlink is WebRTC, so this stays 0) <span className="font-mono">{audioChunks}</span></div>
             </div>
             <div className="vf-warnbox">
               A dash means that stage has no event pair on this turn yet — nothing here is filled in from

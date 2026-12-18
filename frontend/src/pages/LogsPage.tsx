@@ -80,13 +80,14 @@ export default function LogsPage() {
         <div className="vf-card space-y-2">
           <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)] mb-1">Filter the window</div>
           <div className="flex items-center gap-2 flex-wrap">
-            <select value={level} onChange={(e) => setLevel(e.target.value)} className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-40">
+            <select aria-label="the lowest level to show" value={level} onChange={(e) => setLevel(e.target.value)} className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-40">
               <option value="">all levels</option>
               {LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
             </select>
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-label="text to filter the log by"
               placeholder="filter text (logger or message)"
               className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-64"
             />

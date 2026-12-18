@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from .. import __version__
+from ..core import failurelog, haconn
 from ..core.modelmem import UnknownProvider, loaded_by_provider, unload_models
 from ..core.reaper import REAP_INTERVAL_S
 from ..core.vad import VAD_DEFAULTS, VAD_LIMITS
@@ -49,12 +50,16 @@ class VadPatch(BaseModel):
 async def system_status(request: Request) -> dict:
     st = request.app.state
     settings = st.settings
+    ha_cfg = haconn.of(st)
     return {
         "version": __version__,
         # event protocol read from the enum the wire Event validates against — never a
         # hand-copied number that can drift from what the bus actually emits
         "event_protocol": schemas.EVENT_PROTOCOL_VERSION,
         "auth": "token" if settings.admin_token else "dev",
+        # where that token came from (ADR-070) — the UI says "generated on this box's
+        # first run" rather than implying the operator configured one they never set
+        "auth_source": getattr(request.app.state, "admin_token_source", "unknown"),
         "turn_configured": bool(getattr(settings, "ice_turn_url", None)),
         "ollama_base_url": settings.ollama_base_url,
         # effective default LLM model for profiles that name none; null = the provider's
@@ -86,9 +91,13 @@ async def system_status(request: Request) -> dict:
         if getattr(st, "stt", None) else None,
         # TTS engine if configured; mock_tts = tones (plumbing check), NOT speech
         "tts": {"engine": st.tts.name} if getattr(st, "tts", None) else None,
-        # Home Assistant (Phase 7 v1, REST only): configured state; token never exposed
-        "home_assistant": ({"configured": True, "base_url": settings.ha_url}
-                           if settings.ha_url else {"configured": False}),
+        # Home Assistant: configured state and where the address came from. The token is
+        # never in here, not even its value masked — just whether one exists (ADR-094).
+        "home_assistant": ({"configured": True, "base_url": ha_cfg.url,
+                            "url_source": ha_cfg.url_source,
+                            "has_token": bool(ha_cfg.token),
+                            "allowed_domains": list(ha_cfg.domains)}
+                           if ha_cfg.configured else {"configured": False}),
     }
 
 
@@ -162,6 +171,28 @@ async def recent_turn_metrics(request: Request, limit: int = Query(50, ge=1, le=
         (limit,),
     )
     return [dict(r) for r in rows]
+
+
+@router.get("/failures")
+async def recent_failures(limit: int = Query(25, ge=1, le=100)) -> dict:
+    """The provider failures this process still remembers (ADR-085).
+
+    Answers the question the call page cannot once the call is over: "something
+    stopped working an hour ago -- what was it?" Each entry carries the stage that
+    died (``llm`` / ``stt`` / ``tts``, or ``turn`` when an unexpected exception ended
+    a reply and the app genuinely does not know which provider was involved) and the
+    exact sentence that client was shown, which ``app/providers/failures.py`` built
+    from the exception class -- so no provider address, port or key can be sitting in
+    this list.
+
+    Stated limits, because the honest ones matter here: this is **in memory**, capped
+    at ``failurelog.MAX_REMEMBERED`` entries, cleared by a restart, and never written
+    to disk. ``dropped`` says how many older failures have already fallen out.
+    """
+    return {"failures": failurelog.recent(limit), **failurelog.summary(),
+            "note": "in memory only: a restart clears this, and the log behind the "
+                    "Logs page holds the matching line for each one, with the "
+                    "traceback where there was one"}
 
 
 @router.get("/hardware")

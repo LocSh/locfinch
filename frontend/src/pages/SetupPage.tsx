@@ -212,7 +212,7 @@ const ROW_LABEL: Record<string, string> = {
 // Which provider type each scan row proves, so the tool panels below can say
 // "this machine already answers it" from the server's own scan instead of
 // guessing. Keys are the provider types the SPEC route ships; a pair here that
-// the app does not actually have would surface the moment a scan row is wired.
+// the app does not actually have is caught by tests/test_setup_wizard.py.
 const SCAN_ROW: Record<string, Record<string, string>> = {
   stt: { faster_whisper: 'faster_whisper', openai_compat: 'whisper-asr-webservice' },
   llm: { ollama: 'ollama', openai_compat: 'openai-compat-chat',
@@ -244,8 +244,8 @@ const ONE_CLICK: Record<string, Record<string, string>> = {
 // "Faster Whisper (this machine, batch segments)". Saving that label as the card
 // name answers 422, so the page keeps every WORD of the label and swaps only the
 // characters the server refuses. The name the card gets is printed in the form
-// above the button, so the swap is never a surprise. This class mirrors the
-// server's own rejected-name rule, and is kept in step with it by hand.
+// above the button, so the swap is never a surprise. A guard in the
+// maintainer's backend test suite pins this class to the server's own class.
 const NAME_BAD = /[^A-Za-z0-9 ()._-]+/g
 const cardName = (label: string): string => {
   const clean = label.replace(NAME_BAD, ' ').replace(/\s+/g, ' ').trim().slice(0, 63)
@@ -289,7 +289,7 @@ const weightHint = (ptype: string, typed: string, tts: Presets['tts'], typedDir:
 // only lays it out; it never writes install commands of its own.
 const toolPanel = (row: Row) => row.get_tool && (
   <div className="vf-card space-y-2">
-    <div className="text-xs uppercase tracking-wide text-zinc-500">Get this tool</div>
+    <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">Get this tool</div>
     {row.get_tool.pip && <div className="font-mono text-xs text-[var(--vf-ok)] break-wrap">{row.get_tool.pip}</div>}
     {row.get_tool.docker && <div className="font-mono text-xs text-[var(--vf-ok)] break-wrap">{row.get_tool.docker}</div>}
     {row.get_tool.compose && <pre className="font-mono text-xs bg-zinc-950 rounded-md p-2 break-wrap">{row.get_tool.compose}</pre>}
@@ -361,7 +361,7 @@ const cardFields = (c: Cfg): string => {
 export default function SetupPage() {
   const [spec, setSpec] = useState<Spec>({})
   const [cfgs, setCfgs] = useState<Record<string, Cfg[]>>({ stt: [], llm: [], tts: [] })
-  const [sys, setSys] = useState<{ auth: string | null; stt: { engine: string } | null; tts: { engine: string } | null } | null>(null)
+  const [sys, setSys] = useState<{ auth: string | null; auth_source?: string | null; stt: { engine: string } | null; tts: { engine: string } | null } | null>(null)
   const [sessionsCount, setSessionsCount] = useState(0)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -763,7 +763,7 @@ export default function SetupPage() {
             install, or an engine already inside this box, or an address to fill in,
             or a server you have to run yourself. */}
         <div className="vf-stack space-y-2">
-          <span className="text-xs uppercase tracking-wide text-zinc-500">how this app gets it running here</span>
+          <span className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">how this app gets it running here</span>
           {oneClick ? installPath(kind, pkey) : null}
           {oneClick && !s.local && (
             <div className="text-xs text-zinc-400">
@@ -816,7 +816,7 @@ export default function SetupPage() {
         </div>
         {s.docs?.length || s.os_docs ? (
           <div className="vf-stack space-y-1">
-            <span className="text-xs uppercase tracking-wide text-zinc-500">its own pages</span>
+            <span className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">its own pages</span>
             {(s.docs ?? []).map((d) => (
               <a key={d.url} href={d.url} target="_blank" rel="noreferrer"
                 className="block text-xs text-[var(--vf-accent)] underline hover:text-[var(--vf-ink)]">{d.label}</a>
@@ -847,7 +847,7 @@ export default function SetupPage() {
   // machine cannot host still says so inside the panel it opens.
   const optionCards = (kind: string) => (
     <div className="space-y-2">
-      <div className="text-xs uppercase tracking-wide text-zinc-500">
+      <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
         the tools for this category — press one and its details, its address and its install card open right here
         <span className="block">the letters on the marks are this app&#39;s own lettering, not the products&#39; artwork</span>
       </div>
@@ -954,7 +954,7 @@ export default function SetupPage() {
     const chosen = defaultPick[kind] ?? ''
     return (
       <div className="vf-card-hi space-y-2">
-        <div className="text-xs uppercase tracking-wide text-zinc-500">
+        <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
           the default for this category — what every conversation that starts from here uses
         </div>
         {sel
@@ -1011,13 +1011,14 @@ export default function SetupPage() {
     <>
       <div className="vf-rule" />
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs uppercase tracking-wide text-zinc-500">
+        <span className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
           the model the default answers with
         </span>
         <button type="button" onClick={listModels} className="vf-btn text-xs">
           List the models the default service offers
         </button>
         <select
+          aria-label="the model the default answers with"
           onChange={(e) => pickModel(e.target.value)}
           className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-64"
         >
@@ -1059,7 +1060,7 @@ export default function SetupPage() {
         </select>
       </label>
       <button type="button" onClick={saveStyle} className="vf-btn text-xs">Save style</button>
-      <NavLink to="/speech" className="text-xs text-zinc-400 hover:text-zinc-200">
+      <NavLink to="/speech" className="vf-link-line text-xs text-zinc-400 hover:text-zinc-200">
         the Speech page has the per-voice details →
       </NavLink>
     </div>
@@ -1148,30 +1149,30 @@ export default function SetupPage() {
           </div>
           <div className="vf-stack space-y-1">
             <div className="vf-kv gap-1">
-              <span className="text-xs uppercase tracking-wide text-zinc-500">processor</span>
+              <span className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">processor</span>
               <span>{facts.cpu_label ?? 'unknown'} ·{' '}
                 {facts.logical_cpus != null ? `${facts.logical_cpus} logical CPUs` : 'CPUs unknown'}</span>
-              <span className="text-xs text-zinc-500">from: {facts.cpu_label_source ?? 'unknown'}</span>
+              <span className="text-xs text-[var(--vf-ink-dim)]">from: {facts.cpu_label_source ?? 'unknown'}</span>
             </div>
             <div className="vf-kv gap-1">
-              <span className="text-xs uppercase tracking-wide text-zinc-500">graphics memory</span>
+              <span className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">graphics memory</span>
               <span>{facts.gpu_names?.length ? facts.gpu_names![0] : 'none found'}
                 {facts.gpu_dedicated_gb != null
                   ? ` · ${one(facts.gpu_dedicated_gb)} GB of its own` : ''}</span>
-              <span className="text-xs text-zinc-500">from: {facts.gpu_source ?? 'unknown'}</span>
+              <span className="text-xs text-[var(--vf-ink-dim)]">from: {facts.gpu_source ?? 'unknown'}</span>
             </div>
             <div className="vf-kv gap-1">
-              <span className="text-xs uppercase tracking-wide text-zinc-500">memory</span>
+              <span className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">memory</span>
               <span>{facts.memory_gb != null
                 ? `${facts.memory_gb} GB usable${facts.memory_total_gb != null
                   ? ` of ${facts.memory_total_gb} GB total` : ''}` : 'unknown'}</span>
-              <span className="text-xs text-zinc-500">from: {facts.memory_source ?? 'unknown'}</span>
+              <span className="text-xs text-[var(--vf-ink-dim)]">from: {facts.memory_source ?? 'unknown'}</span>
             </div>
           </div>
         </div>
         {rest.length ? (
           <div className="vf-stack space-y-1">
-            <span className="text-xs uppercase tracking-wide text-zinc-500">
+            <span className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
               what to do on this machine</span>
             {rest.map((line, i) => (
               <div key={i} className="text-xs text-zinc-300">{line}</div>
@@ -1316,7 +1317,7 @@ export default function SetupPage() {
           {glyphSvg(kind)}
           {CAT[kind].mark}
         </span>
-        <span className="text-base font-semibold text-zinc-100">{CAT[kind].title}</span>
+        <h2 className="text-base font-semibold text-zinc-100">{CAT[kind].title}</h2>
         <Badge text={STATUS[kind].text} tone={STATUS[kind].tone} />
         {skipped.includes(kind) ? <Badge text="skipped — you can set it up later" tone="warn" /> : null}
       </div>
@@ -1380,10 +1381,11 @@ export default function SetupPage() {
     const picked = spec[kind]?.[ptype]
     return (
       <div className="rounded-md border border-zinc-700 bg-zinc-950 p-3 space-y-3">
-        <div className="text-xs uppercase tracking-wide text-zinc-500">
+        <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
           New {kind === 'stt' ? 'speech-to-text' : kind === 'llm' ? 'language model' : 'text-to-speech'} setup
         </div>
         <select
+          aria-label="which provider to set up"
           value={ptype}
           onChange={(e) => setPtype(e.target.value)}
           className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-64"
@@ -1407,7 +1409,7 @@ export default function SetupPage() {
             {['model', 'voice'].includes(f) && opts.length ? (
               <label className="block flex items-center gap-2 text-xs">
                 <span className="text-zinc-400">{FIELD_LABEL[f] ?? f}
-                  <span className="block text-zinc-500 text-xs">
+                  <span className="block text-[var(--vf-ink-dim)] text-xs">
                     from what this machine answers now and what its documentation names — pick one, or type your own below
                   </span>
                 </span>
@@ -1434,7 +1436,7 @@ export default function SetupPage() {
               <label className="block flex items-center gap-2 text-xs">
                 <span className="text-zinc-400">{FIELD_LABEL[f] ?? f}
                   {f === 'speed' ? (
-                    <span className="block text-zinc-500 text-xs">
+                    <span className="block text-[var(--vf-ink-dim)] text-xs">
                       how fast it speaks; 1 is its normal pace — the form starts there so a blank box is never a guess
                     </span>
                   ) : null}
@@ -1455,7 +1457,7 @@ export default function SetupPage() {
               </label>
             )}
             {kind === 'tts' && f === 'voice' && (probeBusy || probeNote || !optionNames('tts', 'voice').length) ? (
-              <div className="flex items-center gap-2 text-xs text-zinc-500">
+              <div className="flex items-center gap-2 text-xs text-[var(--vf-ink-dim)]">
                 <span>{probeBusy ?? probeNote ?? 'nothing on this machine named a voice for this tool yet'}</span>
                 {probeBusy ? null : (
                   <button
@@ -1467,13 +1469,13 @@ export default function SetupPage() {
               </div>
             ) : null}
             {spell && spell !== typed ? (
-              <div className="flex items-center gap-2 text-xs text-zinc-500">
+              <div className="flex items-center gap-2 text-xs text-[var(--vf-ink-dim)]">
                 <span>{`you typed "${typed}"; this tool lists the same voice as "${spell}" — press use to take the spelling it answers to`}</span>
                 <button type="button" className="vf-btn text-xs" onClick={() => setNewFields((s) => ({ ...s, [f]: spell }))}>{`use "${spell}"`}</button>
               </div>
             ) : null}
             {kind === 'tts' && f === 'voice' ? (
-              <div className="text-xs text-zinc-500">
+              <div className="text-xs text-[var(--vf-ink-dim)]">
                 {presets ? weightHint(ptype, typed, presets.tts, newFields.voice_dir ?? '') : ''}
               </div>
             ) : null}
@@ -1518,7 +1520,7 @@ export default function SetupPage() {
           <button type="button" onClick={() => skipStep(kind)} className="vf-btn text-xs">
             Skip this category
           </button>
-          <NavLink to="/providers" className="text-xs text-zinc-400 hover:text-zinc-200">
+          <NavLink to="/providers" className="vf-link-line text-xs text-zinc-400 hover:text-zinc-200">
             Prefer the full control center? Open AI Providers →
           </NavLink>
         </div>
@@ -1539,7 +1541,7 @@ export default function SetupPage() {
     <div className="vf-page space-y-4">
       <div className="vf-hero space-y-2">
         <div className="flex items-center gap-3 flex-wrap">
-          <span className="text-2xl font-semibold text-zinc-100">Get started</span>
+          <h1 className="text-2xl font-semibold text-zinc-100">Get started</h1>
           <img
             src="/brand/logo-384.png"
             alt="the LocFinch logo: a finch perched on a microphone inside a waveform ring, above the wordmark LocFinch"
@@ -1669,27 +1671,40 @@ export default function SetupPage() {
       {fold('Keeping this private (the admin token)', () => (
         <>
           {sys?.auth === 'token'
-            ? <Badge text="this server asks for a bearer token on every call" tone="ok" />
+            ? <Badge text={sys.auth_source === 'generated'
+              ? 'this server generated its own admin token on its first run and asks for it on every call'
+              : 'this server asks for a bearer token on every call'} tone="ok" />
             : sys?.auth === 'dev'
-              ? <Badge text="dev mode: this server's admin API is unauthenticated" tone="warn" />
+              ? <Badge text="open by request: LF_ALLOW_UNAUTHENTICATED means this server's admin API is unauthenticated" tone="warn" />
               : <Badge text="server status unavailable — auth mode unknown here" tone="warn" />}
           <p className="text-sm text-zinc-300">
-            One shared token authorises every /api/v1 route and the live control socket. Leaving it
-            unset is deliberate for a desk-only deploy: the backend logs the warning, GET /api/v1/system
-            reports auth=dev, and this card says the same. Set it the moment anything beyond your own
-            desk can reach the port — another room, a phone, a borrowed laptop, a public address.
+            One shared token authorises every /api/v1 route and the live control socket. A server
+            started without LF_ADMIN_TOKEN no longer runs open: it generates a token on its first
+            run, keeps it in a file named admin_token inside its data folder, reuses it on every
+            restart and asks for it on every call. Running with no token at all is now something
+            you have to ask for by name — LF_ALLOW_UNAUTHENTICATED=true, which is what dev mode
+            means here. The port is reachable from other devices on your network by default, so
+            that token is the lock on the whole box: whoever holds it can change providers, read
+            conversation history and call services in your home.
           </p>
           <div className="vf-card space-y-2">
-            <div className="text-xs uppercase tracking-wide text-zinc-500">Setting it (four steps)</div>
+            <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">Setting it (five steps)</div>
             <div className="vf-stack space-y-1">
               <div className="text-xs text-zinc-400">
-                1 — make a fresh token in any shell: python -c &quot;import secrets; print(secrets.token_urlsafe(32))&quot;
+                1 — find out what this box already uses: python -m app.admin_token --show prints the token
+                in force (inside a container, run the same command in that container).
+                python -m app.admin_token --rotate writes a new one into the admin_token file in the data
+                folder. Either way the server has to restart to pick up a change.
               </div>
               <div className="text-xs text-zinc-400">
-                2 — hand it to the server before launching it, either way:
+                2 — or make a fresh token yourself in any shell: python -c &quot;import secrets; print(secrets.token_urlsafe(32))&quot;
+              </div>
+              <div className="text-xs text-zinc-400">
+                3 — hand it to the server before launching it, either way:
                 <span className="block">
                   in the shell that starts it (PowerShell): $env:LF_ADMIN_TOKEN = &quot;&lt;your token&gt;&quot; and then
-                  start the app — a variable set this way wins over a file and lasts until that window closes
+                  start the app — a variable set this way wins over the data-folder file, and the server
+                  then does not write that file at all
                 </span>
                 <span className="block">
                   or in a plain-text file named .env kept in the folder you launch from (the repo root
@@ -1700,19 +1715,21 @@ export default function SetupPage() {
                 </span>
               </div>
               <div className="text-xs text-zinc-400">
-                3 — send that token from the browser once: open the developer console on any page of this app,
-                run localStorage.setItem(&#39;vf_admin_token&#39;, &#39;&lt;your token&gt;&#39;), then reload. Every
-                request the pages make carries it, and the value stays in this browser.
+                4 — send that token from the browser once: open the home page of this app and paste it into
+                the unlock card, or run localStorage.setItem(&#39;vf_admin_token&#39;, &#39;&lt;your token&gt;&#39;) in the
+                developer console and reload. Every request the pages make carries it, and the value stays
+                in this browser.
               </div>
               <div className="text-xs text-zinc-400">
-                4 — a wrong or missing token is refused (401) and the pages say what happened; nothing is
-                half-applied. Changing the token means restarting the server.
+                5 — a wrong or missing token is refused (401) and the pages say what happened; nothing is
+                half-applied. Changing the token means restarting the server and re-pasting it in the browser.
               </div>
             </div>
           </div>
           <div className="vf-warnbox">
-            What the token never is: no read route echoes it back, it is kept out of log lines, and the
-            status route says only &quot;token&quot; or &quot;dev&quot;.
+            What the token never is: no read route echoes it back — not even the one this server
+            generated for itself — it is kept out of log lines, and the status route says only
+            &quot;token&quot; or &quot;dev&quot; plus where the token came from.
           </div>
           <NavLink to="/providers" className="text-xs text-zinc-400 hover:text-zinc-200">
             Keys the services themselves need (a provider's own credential) are entered on the AI Providers
@@ -1740,7 +1757,7 @@ export default function SetupPage() {
         presets ? (
           <>
             <div className="vf-stack space-y-1">
-              <span className="text-xs uppercase tracking-wide text-zinc-500">voices you can name right now</span>
+              <span className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">voices you can name right now</span>
               {presets.tts.kokoro.map((v) => (
                 <div key={v.id} className="vf-field">
                   <span className="font-mono">{v.id}</span>

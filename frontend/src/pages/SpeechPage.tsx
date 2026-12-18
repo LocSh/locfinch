@@ -12,7 +12,7 @@ const PRESETS: Array<[key: string, label: string, blurb: string]> = [
 function familyBadge(native: boolean, approx: boolean): [label: string, tone: string] {
   if (native) return ['Native support', 'text-[var(--vf-ok)]']
   if (approx) return ['Approximation available', 'text-[var(--vf-warn)]']
-  return ['Not supported', 'text-zinc-500']
+  return ['Not supported', 'text-[var(--vf-ink-dim)]']
 }
 
 function FamilyRows(rep: {
@@ -41,7 +41,7 @@ function FamilyRows(rep: {
       {fams.map(([name, [label, tone], desc]) => (
         <div key={name} className="flex items-center gap-2">
           <span className={tone}>{label}</span>
-          <span className="text-zinc-500">{name} — {desc}</span>
+          <span className="text-[var(--vf-ink-dim)]">{name} — {desc}</span>
         </div>
       ))}
     </div>
@@ -93,12 +93,13 @@ export default function SpeechPage() {
 
       {sp && (
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 space-y-2">
-          <div className="text-xs uppercase tracking-wide text-zinc-500">Preset</div>
+          <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">Preset</div>
           <div className="text-sm text-zinc-300">
             Now in use: <span className="font-mono">{current ? current[1] : sp.style}</span>
             {current ? ` — ${current[2]}` : ''}
           </div>
           <select
+            aria-label="the expressiveness preset"
             value={patch?.style ?? sp.style}
             onChange={(e) => setPatch((p) => ({ ...p ?? {}, style: e.target.value }))}
             className="bg-zinc-950 border border-zinc-700 rounded-md py-1"
@@ -125,7 +126,7 @@ export default function SpeechPage() {
               <div>pauses: <span className="font-mono">{f.pause}</span></div>
             </div>
           )}
-          <div className="text-xs text-zinc-500">
+          <div className="text-xs text-[var(--vf-ink-dim)]">
             Saving applies to turns that start after the save. The instruction block the model
             actually receives for the current preset:
           </div>
@@ -139,7 +140,7 @@ export default function SpeechPage() {
 
       {sp && sp.engines.map((e) => (
         <div key={e.id} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 space-y-2">
-          <div className="text-xs uppercase tracking-wide text-zinc-500">
+          <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">
             Engine · {e.name} {e.selected ? '(default)' : ''}
           </div>
           {e.buildable === false ? (
@@ -161,14 +162,14 @@ export default function SpeechPage() {
             </>
           )}
           {e.last_test && (
-            <div className="text-xs text-zinc-500">
+            <div className="text-xs text-[var(--vf-ink-dim)]">
               last test on this configuration: {e.last_test.ok ? 'ok' : 'failed'} · {e.last_test.detail}
             </div>
           )}
         </div>
       ))}
 
-      <p className="text-xs text-zinc-500">
+      <p className="text-xs text-[var(--vf-ink-dim)]">
         Approximation means exactly what it says: a laugh may become spoken words, a pause a beat
         of real silence, a whisper softer and slower — never a hidden pre-recorded clip, and never
         a label claiming acoustic emotion the engine cannot produce.

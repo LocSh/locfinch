@@ -22,7 +22,8 @@ const guides: Array<[RegExp, Record<string, string>]> = [
   [/invalid or missing admin token/i, {
     what: 'This server asked for an admin token the browser did not send.',
     means: 'The deployment is in locked-down mode and this browser has no token stored yet.',
-    do: 'Store the token in the browser (the settings note on the AI Providers page explains the vf_admin_token entry).',
+    do: 'Paste the token into the unlock card on the Overview page — with no LF_ADMIN_TOKEN set, the server generated one on its first run and `python -m app.admin_token --show` prints it. It is kept in this browser under vf_admin_token, and the same card can clear it.',
+    href: '/overview',
   }],
   [/provider error in turn/i, {
     what: 'A provider call failed in the middle of a conversation turn.',

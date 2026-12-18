@@ -1,6 +1,6 @@
 """Kokoro TTS adapter — speaks to a Kokoro-FastAPI server the maintainer runs locally.
 
-Verified live against the maintainer's LAN box (Kokoro TTS API 0.10.0):
+Verified live  against the maintainer's LAN box (Kokoro TTS API 0.10.0):
   GET  /v1/audio/voices  -> {"voices": [{"id","name",...} x72], "default_voice": ...}
   POST /v1/audio/speech  -> audio/wav, 16-bit mono at the server's own rate
                             (24 000 Hz on the verified box — read from the WAV

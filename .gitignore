@@ -2,13 +2,19 @@
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
 
 # Node
 node_modules/
 dist/
+# throwaway audio fixtures for browser harness tests
+frontend/public/fixtures/
 
 # Runtime data (never commit)
 data/
+# test fixtures (real speech wav) — committed on purpose
+!backend/tests/data/
+!backend/tests/data/*
 *.db
 *.db-wal
 *.db-shm
@@ -16,8 +22,6 @@ secret.key
 
 # Environment / secrets
 .env
-.env.audio
-.env.local
 
 # Editors / OS
 .vscode/
@@ -25,9 +29,23 @@ secret.key
 Thumbs.db
 .DS_Store
 
-# piper voice cache: downloaded on first use, regenerates per install
+# runtime artifacts: piper voice cache + bench JSON regenerate per run
 backend/models/tts-voices/
+backend/tools/tts-bench-last.json
 
-# The app's own one-click install overlay (ADR-043): written by the Install button,
+# root-level deploy envs (tokens/keys, next to the compose files)
+.env.audio
+.env.local
+
+# the app's own one-click install overlay (ADR-043): written by the Install button,
 # rewritten deterministically, and refused-for-rewrite if someone edits it
 docker-compose.services.yml
+
+# Maintainer's working notes: round-by-round logs that quote private instructions, name the
+# dev box and its LAN. They stay on disk beside the app, out of the published repository.
+NEXT_SESSION.md
+PROJECT_STATUS.md
+TASKS.md
+TEST_RESULTS.md
+PRODUCT_AUDIT.md
+.venv-audit/

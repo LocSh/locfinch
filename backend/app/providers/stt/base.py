@@ -22,3 +22,15 @@ class SegmentSTT(ProviderBase, ABC):
         """Return transcript text ('' if nothing recognized). Must be safe to
         await from the event loop; heavy engines must off-load to a thread."""
         ...
+
+    async def warmup(self) -> bool:
+        """Bring the engine to its ready state *before* the first segment arrives.
+
+        Engines that load a model lazily override this so the cost lands while
+        the browser is still setting up the call instead of inside the first
+        sentence the person said. Return True when ready, False when not: a
+        False here is never fatal, because the first transcribe() will surface
+        the real error through the provider-failure path where a person can see
+        it. A no-op engine is ready by definition, hence True here.
+        """
+        return True

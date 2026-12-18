@@ -47,7 +47,7 @@ export function describeMicError(e: unknown): string {
   return (e as any)?.message ?? String(e ?? '')
 }
 
-// A backend restart drops live sessions (they live in memory), so the
+// A backend restart drops live sessions (they are in memory), so the
 // session this mic belongs to can stop existing while the browser still holds
 // it. Retrying then can never work: the server answers 404 for the session id
 // before any SDP is read. Say that, in words, instead of burning the retry

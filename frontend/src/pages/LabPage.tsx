@@ -218,6 +218,7 @@ export default function LabPage() {
         <div className="vf-card space-y-2">
           <div className="text-[16px] font-semibold tracking-[-0.01em]">Say it</div>
         <textarea
+          aria-label="the text to speak"
           value={text}
           onChange={(e) => setText(e.target.value)}
           className="bg-zinc-950 border border-zinc-700 rounded-md p-2 w-full h-24 font-mono text-xs"
@@ -231,6 +232,7 @@ export default function LabPage() {
         </div>
 
         <select
+          aria-label="which speech engine speaks it"
           value={engineId || '(live default engine)'}
           onChange={(e) => setEngineId(e.target.value === '(live default engine)' ? '' : e.target.value)}
           className="bg-zinc-950 border border-zinc-700 rounded-md py-1"
@@ -241,6 +243,7 @@ export default function LabPage() {
 
         {voices && (
           <select
+            aria-label="which voice speaks it"
             value={voice || '(as configured)'}
             onChange={(e) => setVoice(e.target.value === '(as configured)' ? '' : e.target.value)}
             className="bg-zinc-950 border border-zinc-700 rounded-md py-1"
@@ -301,6 +304,7 @@ export default function LabPage() {
             {micRun ? 'Stop the microphone test' : 'Start the microphone test'}
           </button>
           <select
+            aria-label="how sensitive the microphone test is"
           value={sens}
           onChange={(e) => setSens(e.target.value)}
           className="bg-zinc-950 border border-zinc-700 rounded-md py-1"
@@ -340,6 +344,7 @@ export default function LabPage() {
         {[0, 1, 2].map((i) => (
           <div key={i} className="grid grid-cols-2 gap-x-2 text-xs">
             <select
+              aria-label={`engine for comparison row ${i + 1}`}
               value={cmpEngines[i] || '(default engine)'}
               onChange={(e) => {
                 const arr = [...cmpEngines]
@@ -353,6 +358,7 @@ export default function LabPage() {
               ))}
             </select>
             <input
+              aria-label={`voice for comparison row ${i + 1}`}
               value={cmpVoices[i]}
               onChange={(e) => {
                 const arr = [...cmpVoices]

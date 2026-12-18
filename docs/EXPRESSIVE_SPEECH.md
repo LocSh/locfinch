@@ -1,4 +1,4 @@
-# EXPRESSIVE_SPEECH.md — the provider-independent speech engine (ADR-036)
+# EXPRESSIVE_SPEECH.md — the provider-independent speech engine (ADR-036, round 38)
 
 Goal: the conversation should feel like talking to another person — laughs, sighs, pauses,
 whispers, emphasis — while every real-time guarantee holds: first playable audio under 500 ms,
@@ -53,7 +53,8 @@ boundary, so short clauses came out staccato ("broken up, almost robotic"). The 
 pipeline now coalesces **only text that is already waiting** in its queue:
 
 - The FIRST chunk of a reply is the first sentence ALONE — first-sentence TTFA stays what
-  the benchmarks measure (13–104 ms warm, Goldfinch/Piper).
+  the benchmarks measure (14–95 ms warm, Goldfinch/Piper, re-measured 2026-12-16 in
+  `TTS_BENCHMARKS.md`; the tagged Goldfinch line 88–107 ms).
 - Later chunks greedily join consecutive queued sentences, in order, while
   `join length ≤ LF_SPEECH_CHUNK_MAX_CHARS` (default 240) AND while either the running chunk
   or the next queued sentence is shorter than `LF_SPEECH_CHUNK_MIN_CHARS` (default 60): that
@@ -75,15 +76,18 @@ pipeline now coalesces **only text that is already waiting** in its queue:
   sub-sentence; `sentences_spoken` still counts SENTENCES folded into calls, so every
   progress/interruption guarantee above still holds.
 
-## Real-time guarantees (what the code enforces at run time)
+## Real-time guarantees (tested in test_expressive.py + test_speech.py)
 - Sentence-level streaming: the first sentence is synthesized while the LLM still generates;
-  measured warm sentence TTFA is 13–104 ms local (Goldfinch/Piper), ~300 ms LAN server.
+  measured warm sentence TTFA is 14–95 ms local (Goldfinch/Piper), 0.30–0.42 s against a LAN
+  Kokoro server (both re-measured 2026-12-16, `TTS_BENCHMARKS.md`). Locally that gap is
+  imperceptible; on the LAN server it is one fixed hop per sentence, still usually shorter than
+  the LLM takes to write the next one.
 - Bounded queues: pending text + sentence queue stay small; byte budgets enforced in PcmOutBuffer.
 - Interruption: generation/turn IDs reject stale segments; the in-flight TTS iterator is
   `aclose()`d (providers cancel server-side/generatively), queued audio and queued expressive
   instructions are discarded, playback buffer cleared within one frame — a laugh already
   "decided" mid-flight cannot survive a barge-in.
-- Warm keep: provider instances persist between turns; Goldfinch cold-start
+- Warm keep: provider instances persist (round 34 pool discipline); Goldfinch cold-start
   0.3 s/voice is amortized once per process, measured cold ack 446 ms.
 
 ## UI surfaces
@@ -114,5 +118,6 @@ pipeline now coalesces **only text that is already waiting** in its queue:
 ## Engine-level rules that keep it honest
 - Emotion tags tune delivery only where a provider can (speed/pause shaping); they never claim
   to steer a frozen model's prosody it cannot steer.
-- Goldfinch's weak `[sigh]` and missing `[gasp]` are stated plainly, not hidden inside a badge.
-- Mock TTS stays "220 Hz tones, not speech" even with markers present.
+- Goldfinch's weak `[sigh]` and missing `[gasp]` are documented in TTS_PROVIDER_COMPARISON.md
+  and in the open-items list of the development record, not hidden inside a badge.
+- Mock TTS stays "220 Hz tones, not speech" even with markers present (tests pin it).

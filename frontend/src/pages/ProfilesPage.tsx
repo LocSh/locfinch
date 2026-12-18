@@ -94,6 +94,7 @@ function Editor({ p, onSaved, onCancel }: { p: Profile; onSaved: () => void; onC
       <div className="flex flex-wrap items-center gap-3" title="Per-profile Home Assistant action allowlist. Blank = the assistant may act on any entity in the globally allowlisted domains. Entries: exact entity_id (light.desk), a domain (light), or a domain.* glob (switch.*). Narrows — never widens — the global domain allowlist, and snapshots when a session starts. Reading states stays unrestricted; only actions are limited.">
         <span className="text-xs text-[var(--vf-ink-dim)]">Home Assistant entities it may act on<br />(comma-separated, blank = all)</span>
         <input type="text" className="bg-[var(--vf-panel)] border border-[var(--vf-line)] rounded px-2 py-1 text-xs w-72 font-mono"
+          aria-label="the Home Assistant entities this assistant may act on"
           placeholder="light.desk, switch.*"
           defaultValue={(doc.home_assistant?.allowed_entities ?? []).join(', ')}
           onBlur={(e) => {
@@ -107,6 +108,7 @@ function Editor({ p, onSaved, onCancel }: { p: Profile; onSaved: () => void; onC
       <div className="flex flex-wrap items-center gap-3" title="Per-profile Home Assistant confirm list. The assistant may still act on these entities, but ONLY after you approve the specific action on the Voice page — the call is parked, never run silently. Same syntax as the allowlist (entity_id, domain, or domain.* glob). Snapshots when a session starts. Approval still respects the full allowlist.">
         <span className="text-xs text-[var(--vf-ink-dim)]">Home Assistant actions needing your approval<br />(comma-separated, blank = none)</span>
         <input type="text" className="bg-[var(--vf-panel)] border border-[var(--vf-line)] rounded px-2 py-1 text-xs w-72 font-mono"
+          aria-label="the Home Assistant actions that need your approval"
           placeholder="lock.front, climate.*"
           defaultValue={(doc.home_assistant?.confirm_entities ?? []).join(', ')}
           onBlur={(e) => {
@@ -251,6 +253,7 @@ export default function ProfilesPage() {
             <div className="flex flex-wrap items-end gap-3">
               <span className="text-xs text-[var(--vf-ink-dim)]">language model:</span>
               <select
+                aria-label="which language model provider this assistant uses"
                 value={p.doc.llm.provider}
                 onChange={(e) => setLlm(p, e.target.value, '')}
                 className="bg-[var(--vf-panel)] border border-[var(--vf-line)] rounded px-2 py-1 text-xs"
@@ -261,6 +264,7 @@ export default function ProfilesPage() {
                 {providers.map((id) => <option key={id} value={id}>{id}</option>)}
               </select>
               <input
+                aria-label="the model name"
                 list={`models-${p.id}`}
                 defaultValue={p.doc.llm.model ?? ''}
                 placeholder="(provider default model)"
@@ -274,6 +278,7 @@ export default function ProfilesPage() {
               </datalist>
               <span className="text-xs text-[var(--vf-ink-dim)] ml-2">Interrupting the assistant:</span>
               <select
+                aria-label="when your speech may interrupt the assistant"
                 key={`int-${p.id}-${p.version}`}
                 value={p.doc.interruption?.mode ?? 'smart'}
                 onChange={(e) => setInterruption(p, e.target.value, p.doc.interruption?.smart_speech_ms ?? 400)}
@@ -286,6 +291,7 @@ export default function ProfilesPage() {
               </select>
               {(p.doc.interruption?.mode ?? 'smart') === 'smart' && (
                 <input
+                  aria-label="how long you must speak before it interrupts"
                   key={`intms-${p.id}-${p.version}`}
                   type="number" min={0} max={3000} step={50}
                   defaultValue={p.doc.interruption?.smart_speech_ms ?? 400}

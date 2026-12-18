@@ -2,7 +2,7 @@
 
 Honest label: this is NOT speech. It exists to verify the speak pipeline and
 the WebRTC downlink (audible tones in the browser and frame counters in
-a loopback WebRTC client). Real voices arrive with the engine you choose.
+tools/webrtc_loopback.py). Real voices arrive with the maintainer's engine choice.
 """
 from __future__ import annotations
 

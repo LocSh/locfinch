@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import time
 
+from .ha_tools import Action
+
 CONFIRM_TTL_S = 120
 MAX_PENDING = 3
 
@@ -22,11 +24,19 @@ def prune(session) -> None:
 
 
 def pending_list(session) -> list[dict]:
-    """Public view of live pendings (used by GET /sessions/{id})."""
+    """Public view of live pendings (used by GET /sessions/{id}).
+
+    The card shows the *normalized* action and its fingerprint, not the raw model
+    arguments, because the normalized action is exactly what approving will execute.
+    """
     prune(session)
     out = []
     for p in session.pending_confirms.values():
+        stored = p.get("action") or {}
+        action = Action.from_dict(stored) if stored else None
         out.append({"confirm_id": p["id"], "name": p["name"], "args": p["args"],
+                    "action": (action.describe() if action else ""),
+                    "fingerprint": p.get("fingerprint", ""),
                     "turn_id": p["turn_id"],
                     "expires_in_s": max(0, round(CONFIRM_TTL_S - (time.time() - p["created_at"])))})
     return out

@@ -57,6 +57,13 @@ class PullBody(BaseModel):
     confirm: bool = False
 
 
+# How many pulls one process keeps progress for. A pull is admin-initiated and
+# confirmed, so this is not a defence against a stranger; it is the rule that stops
+# a page left open, or a script looping the route, from growing two dictionaries and
+# holding a finished task object per entry forever.
+MAX_TRACKED_PULLS = 32
+
+
 @router.post("/providers/ollama/pull", status_code=202)
 async def pull_model(body: PullBody, request: Request) -> dict:
     """Explicit, confirmed model pull; progress via GET /providers/ollama/pulls."""
@@ -65,6 +72,15 @@ async def pull_model(body: PullBody, request: Request) -> dict:
     pulls: dict = request.app.state.pulls
     if body.model in pulls and pulls[body.model]["status"] == "pulling":
         return {"status": "already_running", "model": body.model}
+    if len(pulls) >= MAX_TRACKED_PULLS:
+        # Make room from the oldest finished pull (dicts keep insertion order). If
+        # every slot is still pulling, say so rather than dropping a live download.
+        finished = [k for k, v in pulls.items() if v["status"] != "pulling"]
+        if not finished:
+            raise HTTPException(429, f"{MAX_TRACKED_PULLS} model pulls are already running "
+                                     "on this box; wait for one to finish")
+        del pulls[finished[0]]
+        request.app.state.pull_tasks.pop(finished[0], None)
     pulls[body.model] = {"status": "pulling", "completed": 0, "total": 0, "detail": ""}
 
     async def _run() -> None:

@@ -16,9 +16,12 @@ import uuid
 
 from ..events.bus import EventBus
 from ..events.schemas import EventType, make_event
+from ..providers.failures import human_cause
 from ..providers.llm.ollama import ProviderError
 from . import confirm
 from . import expressive
+from . import failurelog
+from . import haconn
 from . import ha_tools
 from .sessions import Session
 from .profiles import ProfileManager
@@ -38,6 +41,11 @@ class TurnOrchestrator:
         self._tasks: dict[str, asyncio.Task] = {}          # session_id -> turn task
         self._history: dict[str, list[dict]] = {}          # session_id -> messages
         self._cancel_reason: dict[str, str] = {}           # session_id -> interrupt reason
+        # Turn-task bookkeeping is in _tasks; the best-effort audit write spawned by
+        # _persist_latency needs a home too. asyncio only keeps a weak-ish reference to
+        # a task it scheduled for you, so a create_task() nobody holds can be collected
+        # before it finishes — a lost metrics row that looks like the app forgot.
+        self._audit_tasks: set[asyncio.Task] = set()
 
     # -- entry points ----------------------------------------------------------
     def start_turn(self, session: Session, text: str) -> tuple[str, int]:
@@ -113,7 +121,25 @@ class TurnOrchestrator:
             except Exception as exc:  # audit writes must never break a turn
                 log.warning("metrics persist failed for turn %s: %r", turn_id, exc)
 
-        asyncio.create_task(write())
+        task = asyncio.create_task(write())
+        self._audit_tasks.add(task)
+        task.add_done_callback(self._audit_tasks.discard)
+
+    async def drain_audit_writes(self, timeout: float = 2.0) -> int:
+        """Wait for the pending best-effort metric writes (bounded), so a turn that
+        finished a moment before shutdown still reaches the metrics table instead of
+        being cut off by the database closing. Returns how many were waited on; a
+        write that outlives the timeout is logged and left, as it always was.
+        """
+        pending = [t for t in tuple(self._audit_tasks) if not t.done()]
+        if not pending:
+            return 0
+        try:
+            await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout)
+        except asyncio.TimeoutError:
+            log.warning("%d turn metric write(s) still running after %.1fs at shutdown",
+                        len([t for t in pending if not t.done()]), timeout)
+        return len(pending)
 
     # -- tool gating -------------------------------------------------------------
     async def _maybe_tools(self, provider, model: str,
@@ -135,8 +161,17 @@ class TurnOrchestrator:
             return None
         if "tools" not in caps:
             return None
-        return ha_tools.schemas(list(self._state.settings.ha_allowed_domains),
+        return ha_tools.schemas(self._ha_domains(),
                                 allowed_entities or None, confirm_entities or None)
+
+    def _ha_domains(self) -> list[str]:
+        """The device domains in force **now**: the saved Integrations-page list when one
+        exists, otherwise the environment list (ADR-094). Read per turn rather than
+        cached, so a domain removed on that page stops being offered on the next turn and
+        a pending confirmation against it is refused by the same re-check in ADR-069."""
+        if self._state is None:
+            return []
+        return list(haconn.of(self._state).domains)
 
     # -- model selection ---------------------------------------------------------
     async def _resolve_model(self, sel, provider) -> str:
@@ -263,20 +298,28 @@ class TurnOrchestrator:
                 messages.append(assistant_msg)
                 history.append(assistant_msg)
                 ha = getattr(self._state, "ha", None) if self._state is not None else None
-                allowed = list(self._state.settings.ha_allowed_domains)
+                allowed = self._ha_domains()
                 for tc in round_tools:
                     fn = tc.get("function") or {}
                     name = str(fn.get("name", ""))
                     args = fn.get("arguments")
                     if not isinstance(args, dict):
                         args = {}
+                    # One normalized reading of the call. The confirmation gate below,
+                    # the text the user is shown, and the payload that would run all come
+                    # from this same Action, so a model cannot present one target and get
+                    # another one executed (ADR-069).
+                    action = ha_tools.normalize(name, args, allowed,
+                                                session.ha_allowed_entities)
                     self._bus.publish(make_event(
                         EventType.TOOL_CALL_STARTED, session.id,
-                        turn_id=turn_id, generation_id=gen, payload={"name": name, "args": args},
+                        turn_id=turn_id, generation_id=gen,
+                        payload={"name": name, "args": action.args_view(),
+                                 "action": action.describe()},
                     ))
                     confirm_note = None
                     if (ha is not None and session.ha_confirm_entities
-                            and ha_tools.needs_confirm(name, args, session.ha_confirm_entities)):
+                            and ha_tools.needs_confirm(action, session.ha_confirm_entities)):
                         confirm.prune(session)
                         if len(session.pending_confirms) >= confirm.MAX_PENDING:
                             result = ("denied: too many pending confirmations — "
@@ -284,22 +327,29 @@ class TurnOrchestrator:
                         else:
                             cid = f"cf-{uuid.uuid4().hex[:12]}"
                             session.pending_confirms[cid] = {
-                                "id": cid, "name": name, "args": args,
-                                "turn_id": turn_id, "created_at": time.time()}
+                                "id": cid, "name": name, "args": action.args_view(),
+                                "action": action.to_dict(),
+                                "fingerprint": action.fingerprint(),
+                                "turn_id": turn_id, "generation": gen,
+                                "created_at": time.time()}
                             self._bus.publish(make_event(
                                 EventType.TOOL_CONFIRM_REQUIRED, session.id,
                                 turn_id=turn_id, generation_id=gen,
-                                payload={"confirm_id": cid, "name": name, "args": args,
+                                payload={"confirm_id": cid, "name": name,
+                                         "args": action.args_view(),
+                                         "action": action.describe(),
+                                         "fingerprint": action.fingerprint(),
                                          "expires_in_s": confirm.CONFIRM_TTL_S},
                             ))
                             confirm_note = cid
+                            log.info("confirmation parked: session=%s %s [%s] confirm_id=%s "
+                                     "gen=%d", session.id, name, action.describe(), cid, gen)
                             result = (f"confirmation required: {name} was NOT executed; the user must "
                                       f"approve it in the UI (confirm_id {cid}, expires in "
                                       f"{confirm.CONFIRM_TTL_S} s). Ask the user to approve or deny; "
                                       "never claim it happened.")
                     if confirm_note is None:
-                        result = (await ha_tools.execute(ha, allowed, name, args,
-                                                         session.ha_allowed_entities)
+                        result = (await ha_tools.execute(ha, action)
                                   if ha is not None else "denied: Home Assistant is not configured")
                     if not session.is_current(gen):
                         return
@@ -374,8 +424,43 @@ class TurnOrchestrator:
             self._bus.publish(make_event(
                 EventType.PROVIDER_ERROR, session.id,
                 generation_id=session.generation,
-                payload={"message": str(exc)},
+                # `stage` says which part of the pipeline died, so a client can
+                # retract this complaint when that stage works again (ADR-079).
+                payload={"message": str(exc), "stage": "llm"},
             ))
+            # Kept for the Diagnostics page: which stage died, in the same words the
+            # client was given, after the call itself is finished (ADR-085). The
+            # adapter's own sentence travels here because ProviderError text is
+            # written by the adapters and pinned by tests, never copied from a
+            # transport exception (ADR-083).
+            failurelog.record(kind="provider.error", stage="llm",
+                              session_id=session.id, message=str(exc))
+        except Exception as exc:  # noqa: BLE001 - a turn may not die in silence
+            # Measured on a live box: a connection refused by a language model that
+            # was not running escaped as raw httpx.ConnectError, the task ended with
+            # "Task exception was never retrieved", and the person was left looking at
+            # "thinking" with nothing to explain it. The adapters now report their own
+            # transport failures as ProviderError; this is the net underneath, keeping
+            # the full traceback where an operator can read it and putting only a
+            # cause written from the exception's CLASS on screen -- an unexpected
+            # exception's own text can carry a URL or a key, and events travel to
+            # the browser (app/providers/failures.py, ADR-083).
+            # No latency metric is written for a failed turn: the ProviderError path
+            # does not write one either, and a duration for a reply that never
+            # happened would distort what Diagnostics averages.
+            log.exception("unhandled failure in turn %s", turn_id)
+            msg = (f"the reply stopped unexpectedly "
+                   f"({exc.__class__.__name__}); the detail is in the log")
+            self._bus.publish(make_event(
+                EventType.ASSISTANT_ERROR, session.id,
+                turn_id=turn_id, generation_id=session.generation,
+                payload={"code": "turn_failed", "message": msg},
+            ))
+            # stage "turn", not a guess at which provider was involved: this net
+            # catches anything inside a turn, and naming a stage here would be a
+            # claim the code cannot support (ADR-085).
+            failurelog.record(kind="assistant.error", stage="turn",
+                              session_id=session.id, message=msg)
         finally:
             if self._tasks.get(session.id) is asyncio.current_task():
                 self._tasks.pop(session.id, None)

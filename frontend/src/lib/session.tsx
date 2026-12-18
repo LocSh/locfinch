@@ -68,6 +68,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<SessionCtx['status']>('idle')
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Which stage a session-level complaint came from, so the stage that starts
+  // working again can retract its own message instead of leaving a stale claim
+  // on screen (ADR-079). A ref, not state: handleEvent reads it in the same
+  // event pass that sets it, and nothing renders it on its own. Each stage that is
+  // allowed to report a failure also gets to take it back when it works again: a
+  // transcript retracts the ear's complaint, and the first audio of a reply
+  // retracts the voice's (assistant.speech.started, ADR-086). A turn failure is the
+  // one that stays, because nothing later in the same call proves the model call
+  // succeeded.
+  const errStageRef = useRef<string | null>(null)
   const [events, setEvents] = useState<Ev[]>([])
   const [history, setHistory] = useState<Msg[]>([])
   const [liveReply, setLiveReply] = useState('')
@@ -207,7 +217,28 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         break
       case 'assistant.error':
         setError(String(ev.payload.message ?? 'assistant error'))
+        errStageRef.current = 'turn'
         setThinking(false)
+        break
+      case 'provider.error':
+        // A stage died while the turn itself survived or did not exist: the ear
+        // (stt), the voice (tts) or the model call (llm). The server sends one
+        // per call and names the stage; on the voice page this is the only
+        // notice a person gets that a part of the pipeline is gone (ADR-079).
+        setError(String(ev.payload.message ?? 'provider error'))
+        errStageRef.current = String(ev.payload.stage ?? 'provider')
+        break
+      case 'assistant.speech.started':
+        // The voice produced audio for a reply and handed it to the server's
+        // downlink (ADR-086). That is proof the voice stage works, so a "the voice
+        // engine failed" line would now be a false claim: the stage that recovered
+        // retracts its own report, exactly as a transcript retracts an stt one. It
+        // does not claim the listener heard anything -- past the server that is
+        // WebRTC's business, and nothing reports back from a browser speaker.
+        if (errStageRef.current === 'tts') {
+          errStageRef.current = null
+          setError(null)
+        }
         break
       case 'session.closed':
         // The server ended this session (reaper after abandonment, another tab,
@@ -219,6 +250,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setSpeaking(false)
         setPendingConfirms([])
         setError('This session was closed on the server — open the Voice page to start a new one.')
+        errStageRef.current = null
         sidRef.current = null
         setSessionId(null)
         break
@@ -230,6 +262,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         break
       case 'user.transcript.final':
         // Segment-mode STT only (server sends these when an STT engine is enabled)
+        if (errStageRef.current === 'stt') {
+          // A transcript is proof the ear works again. Leaving "speech recognition
+          // failed" on the screen would itself be a false claim now, so the stage
+          // that recovered retracts its own report.
+          errStageRef.current = null
+          setError(null)
+        }
         setHistory((h) => [...h, { role: 'user', text: ev.payload.text ?? '', stt: ev.payload.engine }])
         break
       case 'tool.confirm.required':
@@ -247,6 +286,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   async function start() {
     setError(null)
+    errStageRef.current = null
     setEvents([])
     setHistory([])
     setPendingConfirms([])
@@ -257,8 +297,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       sidRef.current = s.session_id
       setSess({ profile_id: s.profile_id, interruption_mode: s.interruption_mode, smart_speech_ms: s.smart_speech_ms, vad_override: s.vad_override, ha_allowed_entities: s.ha_allowed_entities, ha_confirm_entities: s.ha_confirm_entities })
       localStorage.setItem('vf_last_session_id', s.session_id)
+      // The socket opens with a single-use pass rather than a credential that lives as
+      // long as the session (ADR-071). A browser cannot put a header on a WebSocket
+      // handshake, so the address carries something that is spent the moment it is
+      // used and dead 30 seconds later whether it was used or not.
+      const t = await api.sessions.wsTicket(s.session_id)
       const ws = new WebSocket(
-        `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/control?session_id=${s.session_id}&token=${s.ws_token}`,
+        `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/control?session_id=${s.session_id}&ticket=${t.ticket}`,
       )
       wsRef.current = ws
       ws.onopen = () => setStatus('connected')

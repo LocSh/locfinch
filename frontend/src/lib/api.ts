@@ -2,7 +2,10 @@
 const BASE = '/api/v1'
 
 // Admin bearer token for locked-down deployments: store in localStorage
-// (localStorage.setItem('vf_admin_token', '...')). Unset => dev mode (no auth).
+// (localStorage.setItem('vf_admin_token', '...')). A server with no LF_ADMIN_TOKEN
+// now generates one on its first run instead of running open (ADR-070), so "no
+// token remembered here" no longer means the server is unlocked — it means this
+// browser has not been told the token yet.
 function adminHeaders(): Record<string, string> {
   const tok = localStorage.getItem('vf_admin_token')
   // A remembered token must be printable ASCII, or fetch itself dies with a
@@ -65,6 +68,27 @@ export interface TurnMetric {
   chars: number | null
 }
 
+// What the server still remembers about provider failures (ADR-085). In memory on
+// the server: a restart clears it, and `dropped` says how many older ones fell out.
+// `message` is the sentence the client in that call was shown, which the backend
+// builds from the exception class -- never the provider's address or key.
+export interface ProviderFailure {
+  ts: string
+  kind: string            // 'provider.error' | 'assistant.error'
+  stage: string           // 'llm' | 'stt' | 'tts' | 'turn'
+  session_id: string | null
+  message: string
+}
+
+export interface FailureLog {
+  failures: ProviderFailure[]
+  remembered: number
+  dropped: number
+  capacity: number
+  window_start: string | null
+  note: string
+}
+
 // What a language-model provider says it is holding in memory (ADR-067). Every
 // byte figure comes from the provider itself; a provider that cannot answer
 // carries a note or an error field instead of an empty list that would look like a measurement.
@@ -112,6 +136,9 @@ export interface SystemStatus {
   version: string
   event_protocol: number
   auth: 'token' | 'dev'
+  // where the in-force token came from (ADR-070): env = LF_ADMIN_TOKEN, file = the
+  // server's own data folder, generated = this box made one on its first run
+  auth_source?: 'env' | 'file' | 'generated' | 'none' | 'unknown'
   turn_configured: boolean
   ollama_base_url: string
   llm_default_model?: string | null  // null/absent = no configured default (the provider's list order is used)
@@ -131,6 +158,35 @@ export interface HaEntity {
   domain: string
   state: string
   friendly_name: string
+}
+
+// The Home Assistant connection, as the backend reports it (ADR-094). There is no token
+// field here on purpose: the token is write-only, so the UI shows its length and where it
+// came from and cannot display it. Each *_source is 'database' (saved on this page),
+// 'environment' (LF_HA_* in .env) or 'none'.
+export interface HaSettings {
+  configured: boolean
+  url: string
+  url_source: 'database' | 'environment' | 'none'
+  has_token: boolean
+  token_length: number
+  token_source: 'database' | 'environment' | 'none'
+  allowed_domains: string[]
+  domains_source: 'database' | 'environment' | 'none'
+  saved?: boolean
+  hint?: string
+}
+
+export interface HaTestResult {
+  ok: boolean
+  stage: 'ok' | 'url' | 'auth'
+  reachable: boolean
+  token_ok: boolean
+  entities: number | null
+  api_message: string
+  error: string
+  used_token: boolean
+  url: string
 }
 
 export interface ProviderConfig {
@@ -179,10 +235,15 @@ export const api = {
   sessions: {
     list: () => req<{ sessions: SessionHistory[]; total: number }>('/sessions'),
     create: (profileId?: string, voice?: string) =>
-      req<{ session_id: string; profile_id: string; ws_token: string; status: string; interruption_mode: string; smart_speech_ms: number; vad_override: Record<string, number>; ha_allowed_entities: string[]; ha_confirm_entities: string[]; voice: string }>('/sessions', {
+      req<{ session_id: string; profile_id: string; ws_token?: string; status: string; interruption_mode: string; smart_speech_ms: number; vad_override: Record<string, number>; ha_allowed_entities: string[]; ha_confirm_entities: string[]; voice: string }>('/sessions', {
         method: 'POST',
         body: JSON.stringify({ ...(profileId ? { profile_id: profileId } : {}), ...(voice ? { voice } : {}) }),
       }),
+    // One single-use pass for one control-socket connect (ADR-071). The socket URL
+    // never carries a credential that outlives the handshake, so nothing that keeps
+    // URLs - a proxy log, browser history - ends up holding a live secret.
+    wsTicket: (id: string) =>
+      req<{ session_id: string; ticket: string; expires_in_s: number }>(`/sessions/${id}/ws-ticket`, { method: 'POST' }),
     get: (id: string) => req<any>(`/sessions/${id}`),
     confirm: (id: string, confirmId: string, approve: boolean) =>
       req<{ confirm_id: string; approved: boolean; executed: boolean; ok?: boolean; result: string }>(
@@ -239,9 +300,24 @@ export const api = {
       req<LlmUnloadResult>('/system/llm-unload', { method: 'POST', body: JSON.stringify(body) }),
     turnMetrics: (limit = 20) =>
       req<TurnMetric[]>(`/system/metrics/turns?limit=${limit}`),
+    failures: (limit = 25) =>
+      req<FailureLog>(`/system/failures?limit=${limit}`),
   },
   ha: {
-    status: () => req<{ configured: boolean; hint?: string; base_url?: string; reachable?: boolean; api_message?: string; error?: string; allowed_domains?: string[]; push?: { connected: boolean; since: string | null } }>('/ha'),
+    status: () => req<HaSettings & {
+      reachable?: boolean
+      api_message?: string
+      error?: string
+      push?: { connected: boolean; since: string | null }
+    }>('/ha'),
+    settings: () => req<HaSettings>('/ha/settings'),
+    // token is write-only: send a string to set one, '' to remove the saved one, and
+    // leave the key out to keep whatever is already stored.
+    saveSettings: (patch: { url?: string; token?: string; allowed_domains?: string[] }) =>
+      req<HaSettings>('/ha/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+    clearSettings: () => req<HaSettings>('/ha/settings', { method: 'DELETE' }),
+    testSettings: (draft: { url?: string; token?: string }) =>
+      req<HaTestResult>('/ha/settings/test', { method: 'POST', body: JSON.stringify(draft) }),
     entities: (domains: string) => req<HaEntity[]>(`/ha/entities?domains=${encodeURIComponent(domains)}`),
     call: (domain: string, service: string, data: Record<string, unknown>) =>
       req<{ ok: boolean; changed: number }>('/ha/call', { method: 'POST', body: JSON.stringify({ domain, service, data }) }),

@@ -7,7 +7,7 @@ MIT/CC-BY for en_US-lessac-medium) download once into LF_DATA_DIR/tts-voices
 on first use — same first-run pattern as faster-whisper; we do NOT bundle them.
 
 piper.synthesize yields one float chunk per sentence (blocking CPU, warm RTF
-~0.02 measured on the maintainer's machine); pumping it through a
+~0.02 measured on this box — docs/TTS_EVALUATION.md); pumping it through a
 thread keeps the event loop free and lets cancellation aclose the iterator
 between chunks (an in-flight sentence thread runs to its end, ~50 ms — honest
 limit, documented).
@@ -97,6 +97,26 @@ class PiperTTS(TTSProvider):
                                    + ("loaded" if self.voice in self._voices
                                       else ("cached on disk" if cached
                                             else "will download on first use")))
+
+    async def warmup(self) -> bool:
+        """Bind the voice weight before the first reply has to wait for it.
+
+        This calls _ensure(), the very call the first synthesis makes, so
+        warming is not a second path that can drift away from the real one: one
+        load per voice name, and _ensure() already logs how long the load took
+        (0.19 s and 0.22 s for en_US-lessac-medium in the serving container,
+        measured; first audio chunk 334-378 ms cold against 72-89 ms warm).
+        A voice that is not on the volume yet gets fetched here rather than in
+        the middle of the first sentence -- the same one-time download, moved to
+        the moment a person is still connecting.
+        """
+        try:
+            await self._ensure()
+        except Exception as exc:  # a warm-up must never be the reason a call fails
+            log.warning("piper warm-up could not load %s (%s); the first reply "
+                        "will try again", self.voice, exc)
+            return False
+        return True
 
     async def shutdown(self) -> None:
         self._voices.clear()

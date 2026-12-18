@@ -135,3 +135,20 @@ class TTSProvider(ProviderBase, ABC):
         """Engine-standard vocalization keys -> provider-native markup (see
         core.expressive.VOCALIZATIONS). {} when no native expressive form."""
         return {}
+
+    async def warmup(self) -> bool:
+        """Bring a *local* engine to its ready state before the first reply of a
+        call has to wait for it (ADR-091, the TTS twin of the speech-engine
+        warm-up in ADR-090). An engine that binds weights on first use pays that
+        load inside the first synthesis; measured in the serving container, two
+        runs each: Piper reached the first audio chunk in 334-378 ms cold against
+        72-89 ms warm, Goldfinch in 492-535 ms against 137-142 ms.
+
+        Return True when ready, False when not. False is never fatal: the first
+        synthesize() raises the real error through the provider-failure path,
+        where a person can see it, which is the reason the warm-up does not get
+        to be the thing that fails a call. An engine with nothing local to load
+        (a Kokoro or OpenAI-compatible server, the mock tone engine) is ready by
+        definition, hence True here.
+        """
+        return True

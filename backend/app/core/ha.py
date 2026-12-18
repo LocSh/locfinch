@@ -22,6 +22,7 @@ from websockets.exceptions import WebSocketException
 log = logging.getLogger("locfinch.ha")
 
 ENTITY_ID_RE_OK_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789_.-")
+_MAX_READ_BACK = 8  # read_back() verifies the targets a call named; more than this is a sweep, not a call
 
 
 class HAError(Exception):
@@ -67,6 +68,56 @@ class HAClient:
             raise HAError(r.status_code, f"Home Assistant returned HTTP {r.status_code}")
         return r.json()
 
+    async def probe(self) -> dict[str, Any]:
+        """What a connection test can honestly prove, in three separate answers.
+
+        ``GET /api/`` proves the **address** and nothing about the token — a test that
+        stops there is the kind of "it connected" claim `SECURITY.md` already refuses for
+        providers. It is not reliable as an unauthenticated endpoint though: the maintainer's
+        real instance answers ``401`` there when the credentials are wrong or absent, so a
+        refusal is treated as **the address answering** and the token is proven separately
+        by an authenticated read, which also yields how much that token can see. Only a
+        non-Home Assistant answer (a 404 from a printer's web UI, a proxy error page) or a
+        transport failure counts as an address failure. ``stage`` says which part failed:
+        ``url``, ``auth``, or ``ok``.
+        """
+        out: dict[str, Any] = {"reachable": False, "token_ok": False, "entities": None,
+                               "stage": "url", "api_message": "", "error": ""}
+        try:
+            r = await self._http.get(f"{self.base_url}/api/", headers=self._headers())
+        except httpx.HTTPError as exc:
+            out["error"] = f"cannot reach Home Assistant at {self.base_url}: {exc.__class__.__name__}"
+            return out
+        if r.status_code >= 400 and r.status_code not in (401, 403):
+            out["error"] = (f"{self.base_url}/api/ answered HTTP {r.status_code} — that address is "
+                            "not answering as Home Assistant")
+            return out
+        out["reachable"] = True
+        try:
+            body = r.json()
+            if isinstance(body, dict):
+                out["api_message"] = str(body.get("message", ""))
+        except (ValueError, AttributeError):
+            pass
+        out["stage"] = "auth"
+        try:
+            r2 = await self._http.get(f"{self.base_url}/api/states", headers=self._headers())
+        except httpx.HTTPError as exc:
+            out["error"] = f"the instance answered but reading its entities failed: {exc.__class__.__name__}"
+            return out
+        if r2.status_code == 401:
+            out["error"] = ("Home Assistant rejected this token (401). A long-lived access token is "
+                            "made under your profile → Security; an expired or revoked one fails here.")
+            return out
+        if r2.status_code >= 400:
+            out["error"] = f"reading the entity list returned HTTP {r2.status_code}"
+            return out
+        data = r2.json()
+        out["entities"] = len(data) if isinstance(data, list) else None
+        out["token_ok"] = True
+        out["stage"] = "ok"
+        return out
+
     async def get_states(self) -> list[dict]:
         try:
             r = await self._http.get(f"{self.base_url}/api/states", headers=self._headers())
@@ -93,6 +144,72 @@ class HAClient:
             raise HAError(r.status_code, f"service call failed (HTTP {r.status_code}): {r.text[:200]}")
         result = r.json()
         return result if isinstance(result, list) else []
+
+    async def get_state(self, entity_id: str) -> dict | None:
+        """One entity, read from REST. Unknown entity (404) -> None.
+
+        Kept separate from get_states() because a service call needs to verify the
+        few entities it named, not to pull all 2000 again.
+        """
+        if not entity_id or not set(entity_id) <= ENTITY_ID_RE_OK_CHARS:
+            raise HAError(None, f"refusing to read entity id {entity_id!r}")
+        try:
+            r = await self._http.get(f"{self.base_url}/api/states/{entity_id}", headers=self._headers())
+        except httpx.HTTPError as exc:
+            raise HAError(None, f"cannot reach Home Assistant at {self.base_url}: {exc.__class__.__name__}") from exc
+        if r.status_code == 404:
+            return None
+        if r.status_code == 401:
+            raise HAError(401, "Home Assistant rejected the token (401)")
+        if r.status_code >= 400:
+            raise HAError(r.status_code, f"Home Assistant returned HTTP {r.status_code}")
+        data = r.json()
+        return data if isinstance(data, dict) else None
+
+    async def read_before(self, entity_ids) -> dict[str, str]:
+        """The state the named entities are in **before** a call, best effort."""
+        return await self._read_states(entity_ids, settle_s=0.0)
+
+    async def read_back(self, entity_ids, *, settle_s: float = 0.6) -> dict[str, str]:
+        """What state the named entities are in **now**, best effort.
+
+        Why this exists: HA's REST service call replies with the list of states it
+        chose to echo, and against a real instance that list is frequently EMPTY even
+        though the call worked — measured on the maintainer's Home Assistant on
+        2026-12-17, where ``light.turn_off`` on a real light returned an empty list
+        while the light demonstrably went off (HA's own /api/states said ``off`` a
+        second later). Reporting that echo count as the outcome told the model — and
+        the log — "0 entity state(s)" about a change that had happened.
+
+        The pushed cache is deliberately **not** used to answer this. It is only as
+        fresh as HA's last push and carries no timestamp of its own, so a stale entry
+        can differ from the pre-call state in either direction — which would let us
+        tell the model "the light is now on" about a ``turn_off``. Correct beats cheap:
+        one ``GET /api/states/<entity>`` per named target, bounded, never a second
+        whole-instance dump. Never raises: an entity we cannot read is simply absent
+        from the result, and callers must say so rather than guess.
+        """
+        return await self._read_states(entity_ids, settle_s=settle_s)
+
+    async def _read_states(self, entity_ids, *, settle_s: float) -> dict[str, str]:
+        out: dict[str, str] = {}
+        ids = [e for e in entity_ids if e]
+        if not ids:
+            return out
+        if settle_s > 0 and self.watch_connected:
+            # A service call returns before every affected entity has landed; wait a
+            # beat so the state we read back is the settled one and not the instant
+            # the call happened to answer.
+            await asyncio.sleep(settle_s)
+        for eid in ids[:_MAX_READ_BACK]:
+            try:
+                s = await self.get_state(eid)
+            except HAError as exc:
+                log.info("ha state read of %s failed: %s", eid, exc.detail)
+                continue
+            if s is not None:
+                out[eid] = str(s.get("state", ""))
+        return out
 
     async def shutdown(self) -> None:
         await self.stop_watch()

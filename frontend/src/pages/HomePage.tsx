@@ -186,14 +186,19 @@ export default function HomePage() {
         <div className="vf-warnbox space-y-2">
           <div className="text-sm text-[var(--vf-ink)]">This deployment is locked — an admin token is required</div>
           <p className="text-xs text-[var(--vf-ink-dim)]">
-            The server was started with an admin token (so its admin API is not unauthenticated). Paste the token you
-            deployed with (the value of LF_ADMIN_TOKEN, e.g. inside <code>.env.audio</code>); it is remembered in this
-            browser only and sent as a Bearer header on API calls — never stored on the server.
+            This server wants a bearer token on every admin call. If you set one, that is the value of
+            LF_ADMIN_TOKEN (for the audio box, the line inside <code>.env.audio</code>). If you never set one, the
+            server made one up on its first run and saved it in its data folder — read it with
+            <code>python -m app.admin_token --show</code> (inside a container, run that same command in the
+            container). Either way, paste it
+            here: it is remembered in this browser only and sent as a Bearer header on API calls — never stored
+            on the server.
             {tokLen > 0 && <span> A token ({tokLen} characters) is already remembered here — if it is wrong, clear it first, then paste the plain one.</span>}
           </p>
           <input value="" onChange={(e) => saveToken(e.target.value)}
             className="w-full p-1 rounded bg-[var(--vf-panel)] border border-[var(--vf-line)] text-sm"
-            placeholder="paste the plain admin token here" />
+            placeholder="paste the plain admin token here"
+            aria-label="the admin token" />
           {tokLen > 0 && (
             <button onClick={clearToken} className="vf-btn-danger">
               Clear the remembered token ({tokLen} characters)

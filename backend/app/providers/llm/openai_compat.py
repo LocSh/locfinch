@@ -67,24 +67,32 @@ class OpenAICompatLLM(LLMProvider):
 
     async def _chat(self, payload: dict, timeout: httpx.Timeout) -> None:
         """Shared streaming entry point: yields parsed SSE event dicts."""
-        async with httpx.AsyncClient(timeout=timeout) as c:
-            async with c.stream("POST", f"{self.base_url}/v1/chat/completions",
-                                headers=self._headers(), json=payload) as r:
-                if r.status_code in (401, 407):
-                    raise ProviderError("credential rejected by this endpoint")
-                if r.status_code != 200:
-                    body = (await r.aread()).decode("utf-8", "replace")
-                    raise ProviderError(f"HTTP {r.status_code}: {body[:300]}")
-                async for line in r.aiter_lines():
-                    if not line or not line.startswith("data:"):
-                        continue
-                    chunk = line[5:].strip()
-                    if chunk == "[DONE]":
-                        return
-                    try:
-                        yield json.loads(chunk)
-                    except json.JSONDecodeError as exc:
-                        raise ProviderError("malformed SSE line from this endpoint") from exc
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as c:
+                async with c.stream("POST", f"{self.base_url}/v1/chat/completions",
+                                    headers=self._headers(), json=payload) as r:
+                    if r.status_code in (401, 407):
+                        raise ProviderError("credential rejected by this endpoint")
+                    if r.status_code != 200:
+                        body = (await r.aread()).decode("utf-8", "replace")
+                        raise ProviderError(f"HTTP {r.status_code}: {body[:300]}")
+                    async for line in r.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        chunk = line[5:].strip()
+                        if chunk == "[DONE]":
+                            return
+                        try:
+                            yield json.loads(chunk)
+                        except json.JSONDecodeError as exc:
+                            raise ProviderError("malformed SSE line from this endpoint") from exc
+        except httpx.HTTPError as exc:
+            # Same honesty rule as the Ollama adapter: a connection that is refused
+            # or dropped is a provider failure the turn must be able to say out loud,
+            # not an exception that ends the turn in silence. Class name only -- the
+            # URL may carry a key in its query string, and neither belongs in an event.
+            raise ProviderError(
+                f"request to this endpoint failed: {exc.__class__.__name__}") from exc
 
     def generate(self, messages: list[dict], *, model: str | None = None,
                  settings: dict | None = None,

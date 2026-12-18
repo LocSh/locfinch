@@ -1,11 +1,11 @@
 """Recording retention: the newest N sessions keep their audio (ADR-059).
 
-Shipped decision 2026-12-13 (ADR-059): retention is bounded by a COUNT OF SESSIONS,
+Maintainer decision 2026-12-13 : retention is bounded by a COUNT OF SESSIONS,
 not a byte quota and not a wall-clock age. Bytes are what a session costs, not what
 it means — "keep 50 MB" silently splits a long call in half, and an age limit keeps
 one afternoon of calls while dropping a month-old call the maintainer still wants. A
 session count is the thing the Conversations page already counts. LF_RECORDING_MAX_SESSIONS
-sets the cap; 0 keeps every session's audio (the manual surface in the UI stays the only
+sets the cap; 0 keeps every session's audio (the earlier manual surface stays the only
 way to remove files, and the disk audit says so).
 
 What is swept, and what is not:

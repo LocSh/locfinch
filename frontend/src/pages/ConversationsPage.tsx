@@ -113,6 +113,7 @@ export default function ConversationsPage() {
       <div className="vf-card space-y-2">
         <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)]">Find a conversation</div>
         <select
+          aria-label="which assistant"
           value={profSel}
           onChange={(e) => setProfSel(e.target.value)}
           className="bg-[var(--vf-panel)] border border-[var(--vf-line)] rounded-md p-1 w-full text-xs"
@@ -127,6 +128,7 @@ export default function ConversationsPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           className="bg-[var(--vf-panel)] border border-[var(--vf-line)] rounded-md p-1 w-full text-xs"
+          aria-label="words to search for"
           placeholder={'search words in the open conversation + session dates/ids'}
         />
         {q && (

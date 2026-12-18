@@ -6,6 +6,14 @@ type HaStatus = Awaited<ReturnType<typeof api.ha.status>>
 
 const TOGGLE_DOMAINS = new Set(['light', 'switch'])
 
+// Where a value that is in force came from, in words the operator can act on: something
+// set on this page is edited here; something from .env is edited in that file (ADR-094).
+function where(src: HaStatus['url_source']): string {
+  return src === 'database' ? 'set on this page'
+    : src === 'environment' ? 'set in .env as LF_HA_*'
+    : 'not set at all'
+}
+
 export default function HomeAssistantPage() {
   const [status, setStatus] = useState<HaStatus | null>(null)
   const [entities, setEntities] = useState<HaEntity[] | null>(null)
@@ -58,7 +66,7 @@ export default function HomeAssistantPage() {
       <div className="vf-page space-y-4">
         <div className="vf-hero flex items-center justify-between gap-6">
           <div className="max-w-3xl space-y-2">
-            <h1 className="text-[22px] font-semibold tracking-[-0.01em]">Home Assistant</h1>
+            <h2 className="text-base font-semibold tracking-[-0.01em]">Home Assistant</h2>
             <p className="text-sm text-[var(--vf-ink-dim)]">
               Your smart-home devices, read from the backend. Nothing is known yet — the first read of the
               backend's own state is on its way.
@@ -82,7 +90,7 @@ export default function HomeAssistantPage() {
       <div className="vf-page space-y-4">
         <div className="vf-hero flex items-center justify-between gap-6">
           <div className="max-w-3xl space-y-2">
-            <h1 className="text-[22px] font-semibold tracking-[-0.01em]">Home Assistant</h1>
+            <h2 className="text-base font-semibold tracking-[-0.01em]">Home Assistant</h2>
             <p className="text-sm text-[var(--vf-ink-dim)]">
               No link to a Home Assistant server yet, so there are no devices to show and nothing to act on.
               The conversation itself works fully without one.
@@ -129,7 +137,7 @@ LF_HA_TOKEN=<long-lived access token from HA → profile → security>`}
     <div className="vf-page space-y-4">
       <div className="vf-hero flex items-center justify-between gap-6">
         <div className="max-w-3xl space-y-2">
-          <h1 className="text-[22px] font-semibold tracking-[-0.01em]">Home Assistant</h1>
+          <h2 className="text-base font-semibold tracking-[-0.01em]">Home Assistant</h2>
           <p className="text-sm text-[var(--vf-ink-dim)]">
             The devices your Home Assistant server exposes, read live. Right now{' '}
             <span className="font-mono">{entities ? entities.length : 0}</span> light/switch/climate device(s) are
@@ -152,9 +160,15 @@ LF_HA_TOKEN=<long-lived access token from HA → profile → security>`}
         <div className="vf-card space-y-2">
           <div className="text-[16px] font-semibold tracking-[-0.01em]">The link</div>
           <div className="vf-kv">
-            <div>server <span className="font-mono">{status.base_url}</span></div>
-            <div>allowlisted domains <span className="font-mono">{(status.allowed_domains ?? []).join(', ') || 'none'}</span></div>
-            <div>credentials <span className="font-mono">token stays server-side</span></div>
+            <div>server <span className="font-mono">{status.url}</span>
+              <span className="text-[var(--vf-ink-dim)]"> · {where(status.url_source)}</span></div>
+            <div>device domains <span className="font-mono">{(status.allowed_domains ?? []).join(', ') || 'none'}</span>
+              <span className="text-[var(--vf-ink-dim)]"> · {where(status.domains_source)}</span></div>
+            <div>credentials <span className="font-mono">
+              {status.has_token
+                ? `token held by the backend — ${status.token_length} characters, ${where(status.token_source)}`
+                : 'no token is set, so Home Assistant will refuse every read'}
+            </span></div>
           </div>
           {status.error && <div className="text-xs text-[var(--vf-err)]">backend said: {status.error}</div>}
           <button onClick={() => void loadEntities()} className="vf-btn">Read the devices again</button>

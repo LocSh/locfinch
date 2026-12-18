@@ -12,27 +12,32 @@ backend`), so a `.env` at the repo root is picked up; Docker reads the repo-root
 
 Copy `.env.example` to `.env` to start; never commit `.env`.
 
-**The names here come from the code.** Every setting in `backend/app/config.py` is listed, and
-no `LF_*` name is documented that the code no longer has. If the two ever drift apart, this is where it shows.
+**This file is a tested contract.** A guard in the maintainer's development record
+(`backend/tests/test_config_docs.py`, not published here) fails if a
+setting exists in the code but is missing here, or if this file (or `.env.example`)
+mentions a `LF_*` name that no longer exists in the code. Config drift is a test
+failure, not a documentation surprise.
 
 ## Core
 
 | setting | default | what it does |
 |---|---|---|
 | `LF_APP_NAME` | `LocFinch` | Application title, shown on the generated API docs (`/docs`) and in OpenAPI. Change it if you rename the product. |
-| `LF_DATA_DIR` | `./data` | Home for everything stateful: the SQLite database, the generated secret key, downloaded TTS voices, and per-session call recordings. Created at startup if missing. In Docker this is the `locfinch-data` volume. |
+| `LF_DATA_DIR` | `./data` | Home for everything stateful: the SQLite database, the generated secret key, the generated admin token (`admin_token`, see `LF_ADMIN_TOKEN`), downloaded TTS voices, and per-session call recordings. Created at startup if missing. In Docker this is the `locfinch-data` volume. |
 | `LF_DB_PATH` | *(unset)* → `LF_DATA_DIR/locfinch.db` | Explicit database file location. |
 | `LF_SECRET_KEY` | *(unset)* | Fernet key for the secret store. If unset, one is generated **once** and kept in `LF_DATA_DIR/secret.key` (written atomically, best-effort 0600 — on Windows ACLs are inherited), so it survives restarts as long as that volume does. Set it explicitly if you want the key to survive a wiped volume. **Honest status: v1 has no user-supplied provider credential yet** — every endpoint comes from the environment, the `credentials` DB table is reserved and never written, so today the key exists at rest but encrypts nothing. What is verified: the key is stable across restarts, an explicit `LF_SECRET_KEY` wins over the file and never touches disk, and an edited/truncated `secret.key` makes the app refuse to start with an actionable message instead of a bare cryptography error. Never logged, never returned by any route. |
-| `LF_ADMIN_TOKEN` | *(unset)* | The single bearer token authorising every `/api/v1` route (and the control-WS upgrade). **If unset, the whole admin API is unauthenticated** — the backend logs a warning and calls it dev mode, and `GET /api/v1/system` answers `auth: "dev"` (or `"token"` once set), so the state is visible, never a guess. **A token is not needed for a desk-only start**: unset is the deliberate choice while nothing but your own machine can reach the port. Set it the moment anything else can — another room's browser, a phone, a forwarded or public address. How to set it, before launching: print a fresh value (`python -c "import secrets; print(secrets.token_urlsafe(32))"`), then either export it in the shell that starts the process (`LF_ADMIN_TOKEN=...`, which wins over a file and lasts until that shell closes) or put that one line in a `.env` **in the folder you launch from** (repo root for the `--app-dir backend` invocation, `backend/.env` if you launch from inside `backend`; `.env.example` at the root is the template you copy, never read itself). The token then has to be sent from the browser once — `localStorage.setItem('vf_admin_token', '<token>')` in the console, then reload — and every request the UI makes carries it. A wrong or missing token is refused with 401. Changing it needs a restart. Never logged, never echoed back by a read route, and the status route says only `"token"` or `"dev"`. |
+| `LF_ADMIN_TOKEN` | *(unset)* | The single bearer token authorising every `/api/v1` admin route. **Unset no longer means unauthenticated** (ADR-070): at start-up the app resolves the token in this order — `LF_ADMIN_TOKEN`, then the file `admin_token` inside `LF_DATA_DIR`, then a freshly generated 32-byte token written to that file and reused by every later start, so browsers keep working after a restart. The generated value is never printed to the log and never returned by a route; read it deliberately with `python -m app.admin_token --show`, replace it with `--rotate` (in Docker: `docker compose exec orchestrator python -m app.admin_token --show`). `GET /api/v1/system` answers `auth: "token"` plus `auth_source: "env"` / `"file"` / `"generated"`, so both the posture and where the token came from are visible, never a guess. To use your own value: print one (`python -c "import secrets; print(secrets.token_urlsafe(32))"`), then either export it in the shell that starts the process (it wins, and no file is written for you) or put that one line in a `.env` **in the folder you launch from** (repo root for the `--app-dir backend` invocation, `backend/.env` if you launch from inside `backend`; `.env.example` at the root is the template you copy, never read itself). The token then has to be sent from the browser once — paste it into the unlock card on the home page, or `localStorage.setItem('vf_admin_token', '<token>')` in the console and reload — and every request the UI makes carries it. A wrong or missing token is refused with 401. Changing it needs a restart and a fresh paste. A too-short explicit token is called out in the log rather than shipped quietly. Never logged, never echoed back by a read route. This token does **not** authorise the control WebSocket: that socket opens on a single-use pass from `POST /api/v1/sessions/{id}/ws-ticket` (ADR-071, see `LF_WS_ALLOW_SESSION_TOKEN` below) — details in `SECURITY.md` at the repository root. |
+| `LF_WS_ALLOW_SESSION_TOKEN` | `false` | Escape hatch for the pre-ADR-071 control-socket address. By default `/ws/control` is opened with a pass from `POST /api/v1/sessions/{id}/ws-ticket`: valid 30 s, spent the moment it is consumed, dropped when the session closes, and tied to the session it was minted for — so what a proxy log or a browser history keeps is already dead when anyone reads it back. `true` re-accepts `?session_id=..&token=<ws_token>`, which puts a secret that lives as long as the session into a URL, and returns `ws_token` in the session-create response again; each connect on that path logs that it happened. Only turn it on for a client that cannot call the mint endpoint, and expect to have to explain why. |
+| `LF_ALLOW_UNAUTHENTICATED` | `false` | `true` runs with no admin token at all — the only way to get the posture this project shipped before ADR-070. Every admin route then answers without credentials: the log says so once per process and reports a count afterwards, and `GET /api/v1/system` answers `auth: "dev"`, `auth_source: "none"`. Meant for a development machine on a network you control; `docker-compose.yml` publishes port 8000 on every interface, so on a shared LAN this hands the whole box (providers, history, Home Assistant calls) to anything that can reach the port. No token file is created for such a box. |
 | `LF_LOG_LEVEL` | `INFO` | Python log level for the backend process. |
 
 ## Browser / serving
 
 | setting | default | what it does |
 |---|---|---|
-| `LF_CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list of browser origins allowed to call the API. Add your own (e.g. `["http://localhost:8000","http://127.0.0.1:8000"]`) when serving the built frontend from the backend. The WebRTC mic and control socket are same-origin requests from the app; this governs cross-origin API fetches. |
+| `LF_CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list of browser origins allowed to call the API. Add your own (e.g. `["http://localhost:8000","http://127.0.0.1:8000"]`) when serving the built frontend from the backend. The WebRTC mic and control socket are same-origin requests from the app; this governs cross-origin API fetches. The control socket also checks `Origin` on the handshake: it accepts an origin equal to the address the handshake arrived at (which is how a phone or laptop elsewhere on the LAN gets in without listing every device here) or one listed here; `["*"]` allows every origin, and a client that sends no `Origin` at all (not a browser) is let through. |
 | `LF_STATIC_DIR` | *(unset)* | If set to a directory that exists (e.g. the built `frontend/dist`), it is served at `/` so backend and app share one origin. Unset = the app is served by the Vite dev server separately. |
-| `LF_ICE_TURN_URL` | *(unset)* | Optional TURN server URL added to the ICE server list. Only needed for remote / strict-NAT / VPN clients; LAN access works with `host` + `srflx` candidates. **Not tested** — no TURN server has been exercised. |
+| `LF_ICE_TURN_URL` | *(unset)* | Optional TURN server URL added to the ICE server list. Only needed for remote / strict-NAT / VPN clients; LAN access works with `host` + `srflx` candidates. **Untested here** — no TURN server has been exercised (see the maintainer's known-issues list). |
 | `LF_ICE_TURN_USER` | *(unset)* | TURN username. |
 | `LF_ICE_TURN_PASS` | *(unset)* | TURN credential. |
 
@@ -49,9 +54,9 @@ no `LF_*` name is documented that the code no longer has. If the two ever drift 
 |---|---|---|
 | `LF_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama endpoint probed by the providers layer. Works with a remote Ollama (compose profile `local-llm` runs one locally if you prefer). |
 | `LF_LLM_MODEL` | *(empty = whatever the provider lists first)* | The model used when a **profile names none**. Set it and the guess goes away — Ollama lists models by `modified_at`, so an unset default silently follows whichever model was touched last (this machine lists `gemma4:12b` first today, which is coincidence, not a setting). A profile that names its own model still wins; the default is read per turn, so changing it needs no session restart, and it is reported by `GET /api/v1/system` as `llm_default_model`. A name that does not exist is **not** quietly replaced — the turn fails with an honest error event naming it. |
-| `LF_STT_ENGINE` | `faster_whisper` — **shipped default** (ADR-058, 2026-12-13) | Speech-to-text. `mock` = deterministic test engine; `faster_whisper` = installed and live-verified. Anything else logs an error and STT stays off. **Always segment/batch mode**: a transcript is published after an utterance ends; this is never streaming and is labelled `mode:"segment"` on every event. The default was set 2026-12-13 from measurements taken on the maintainer's machine (~0.8 s transcript latency); set it **empty** to run with no listening at all. |
+| `LF_STT_ENGINE` | `faster_whisper` — **shipped default** (ADR-058, 2026-12-13) | Speech-to-text. `mock` = deterministic test engine; `faster_whisper` = installed and live-verified. Anything else logs an error and STT stays off. **Always segment/batch mode**: a transcript is published after an utterance ends; this is never streaming and is labelled `mode:"segment"` on every event. The default is the maintainer's pick, recorded 2026-12-13 (measured in docs/STT_EVALUATION.md: 0.17–0.31 s of decoding per segment, barely affected by how long the segment was, on top of the end-of-speech tail — 500 ms at the shipped default; what used to make the *first* segment of a session slower was the engine loading its model inside that first call (0.33–0.70 s on the live box), not decoding; ADR-090 moved the load to session setup, and the load itself logs one line so it is no longer invisible); set it **empty** to run with no listening at all. |
 | `LF_STT_MODEL` | *(empty)* → `base.en` | Engine model id (`faster_whisper` falls back to `base.en`). Weights come from Hugging Face on the first call that needs them — nothing is pre-downloaded at start-up. |
-| `LF_TTS_ENGINE` | `goldfinch` — **shipped default** (ADR-058 + ADR-037's measured recommendation) | Assistant speech downlink. `mock` = 220 Hz tones per sentence, a plumbing check explicitly **not speech**; `piper` = local speech, the **neutral fallback** (built and live-verified; its voice downloads once into `LF_TTS_VOICE_DIR`); `kokoro` = a Kokoro-FastAPI server on the network (built and live-verified against a Kokoro box on the maintainer's network: one WAV request per sentence, 0.39 s for a short sentence, 0.64 s for three); `goldfinch` = flockspeech Goldfinch/Junco — tiny expressive voices (44 MB ONNX, **CPU-only**, no GPU used or needed; native `[laugh]`/`[sigh]`/`[breath]` tags; the voices ship inside the wheel, so there is no download step; measured on the maintainer's machine: warm first-chunk median 26 ms for an ack, RTF ≈ 0.03). Set it **empty** and the assistant answers as text and stays silent. |
+| `LF_TTS_ENGINE` | `goldfinch` — **shipped default** (ADR-058 + ADR-037's measured recommendation) | Assistant speech downlink. `mock` = 220 Hz tones per sentence, a plumbing check explicitly **not speech**; `piper` = local speech, the **neutral fallback** (built and live-verified; its voice downloads once into `LF_TTS_VOICE_DIR`); `kokoro` = a Kokoro-FastAPI server on the network (built and live-verified against the maintainer's box: one WAV request per sentence, 0.39 s for a short sentence, 0.64 s for three); `goldfinch` = flockspeech Goldfinch/Junco — tiny expressive voices (44 MB ONNX, **CPU-only**, no GPU used or needed; native `[laugh]`/`[sigh]`/`[breath]` tags; the voices ship inside the wheel, so there is no download step; measured on this box: warm first-chunk median 26 ms for an ack, RTF ≈ 0.03 — see docs/TTS_BENCHMARKS.md). Set it **empty** and the assistant answers as text and stays silent. |
 | `LF_TTS_VOICE` | *(empty = the engine's own default)* | Piper: a voice name (downloaded once into `LF_TTS_VOICE_DIR`; `en_US-lessac-medium` is what Piper itself defaults to). Kokoro: a voice id from the server's own list (72 of them live, e.g. `af_bella`); empty asks the server for its `default_voice`. Goldfinch: `goldfinch` (relaxed, expressive) or `junco` (neutral reading voice). |
 | `LF_TTS_VOICE_DIR` | *(empty)* → `LF_DATA_DIR/tts-voices` | Where Piper voice weights are cached. A provider card that leaves its **Voice folder** field blank gets this same folder, so a weight Piper fetches on first speech lands on the data volume and survives a rebuilt image; the folder is also what `GET /api/v1/providers/presets` reports as `tts.piper.voice_dir` (ADR-065). |
 | `LF_TTS_BASE_URL` | *(empty)* | The Kokoro server address, e.g. `http://YOUR-KOKORO-BOX:8880`. Required for `LF_TTS_ENGINE=kokoro`; without it the engine refuses to build and TTS stays off. |
@@ -65,16 +70,47 @@ no `LF_*` name is documented that the code no longer has. If the two ever drift 
 
 | setting | default | what it does |
 |---|---|---|
-| `LF_HA_URL` | *(empty = off)* | Home Assistant base URL. Empty disables the integration entirely. |
-| `LF_HA_TOKEN` | *(empty)* | HA long-lived access token. Stays in the backend: never returned by any route, never written to a log, never sent to the browser. |
-| `LF_HA_ALLOWED_DOMAINS` | `["light","switch","climate","media_player","scene","script"]` | JSON list of HA **domains** whose services may be called — both by the admin HA page and by the assistant's tool loop. A safety rail, not a sandbox. Per-profile `allowed_entities` narrows this further (ADR-021); per-profile `confirm_entities` adds an approval step (ADR-022). Neither ever widens access. |
+| `LF_HA_URL` | *(empty = off)* | Home Assistant base URL. Empty disables the integration entirely — unless an address has been saved in the app, which wins over this row (see below). |
+| `LF_HA_TOKEN` | *(empty)* | HA long-lived access token. Stays in the backend: never returned by any route, never written to a log, never sent to the browser. A token saved on the **Home & devices** page is stored encrypted there and wins over this one. |
+| `LF_HA_ALLOWED_DOMAINS` | `["light","switch","climate","media_player","scene","script"]` | JSON list of HA **domains** whose services may be called — both by the admin HA page and by the assistant's tool loop. A safety rail, not a sandbox. The same list is editable on the **Home & devices** page, and while a list is saved there this row does not apply. Per-profile `allowed_entities` narrows this further (ADR-021); per-profile `confirm_entities` adds an approval step (ADR-022). Neither ever widens access. |
+
+Two things about these names were got wrong on a real box (2026-12-17), so they are
+worth saying plainly. `LF_HA_URL` is the switch: a token with no URL leaves Home
+Assistant entirely off, and the backend now logs that at startup instead of failing
+quietly. And an HA address typed into `LF_OLLAMA_BASE_URL` is not the same setting
+misspelled — it points the **LLM** at Home Assistant, which breaks the model *and*
+leaves Home Assistant unconfigured at the same time. `LF_HA_TOKEN` belongs in the
+gitignored `.env`, never in `docker-compose.yml`: the compose file ships with the
+project, and a committed HA token is a credential you then have to revoke.
+
+The same three values can also be set inside the app (ADR-094). The
+**Home & devices** page (`/integrations`) has an address box, a token box and the
+domain checkboxes; saving there takes effect immediately — the running backend swaps
+its Home Assistant client, so there is no container restart and no rebuild. A saved
+value wins **field by field**, which is the useful part: `.env` can hold the token
+while the page holds a corrected address. Every screen and every API response names
+which source is in force (`set on this page`, `set in .env`, or `not set`), so a
+value that is *not* being used is visible as such instead of being a mystery.
+Removing the saved values on that page hands control back to the three settings in
+the table above, and an
+unusable saved value — an address that fails validation, a token that cannot be
+decrypted, a malformed domain list — falls back to the environment **with a log line
+naming the reason**, because a silent fallback is how a wrong variable can sit there
+for a whole session unnoticed.
+
+The saved row lives in the SQLite file on the data volume (`app_settings`, key
+`home_assistant`) with the token Fernet-encrypted by the same key as provider
+credentials (`LF_SECRET_KEY` or `data_dir/secret.key`), so it survives an image
+rebuild and is lost with the volume. The token is **write-only** in the interface:
+the page reports its length and where it came from and can replace it, but nothing
+in the app will ever display it.
 
 ## Not set by environment
 
 Some behaviour is deliberately not an env knob, so nobody mistakes it for
 configurable: interruption mode, VAD numbers, HA entity allowlists and approval
-lists are **profile** settings (snapshotted when a session starts); per-session
-`ws_token` values are generated; model pulls need an explicit confirm in the UI.
+lists are **profile** settings (snapshotted when a session starts); control-socket passes are
+minted per connect and expire on their own (ADR-071); model pulls need an explicit confirm in the UI.
 
 ### faster-whisper decoding defaults (provider instance settings, not env knobs)
 
@@ -130,6 +166,8 @@ the connection-test detail) — so diagnostics state how much was filtered. When
 everything is rejected the transcript is `""`: the pipeline treats that as no
 speech, and no empty user turn is created (the STT worker drops empty
 transcripts).
-`LF_HA_URL`-adjacent fields `home_assistant.url` / `enabled` on a profile exist
-in the profile shape but are **not wired** — there is one HA connection per
-backend, and we do not present unimplemented controls.
+`home_assistant.url` / `enabled` **on a profile** exist in the profile shape but are
+**not wired** — there is one Home Assistant connection per backend, set on the
+**Home & devices** page or through `LF_HA_URL` / `LF_HA_TOKEN` /
+`LF_HA_ALLOWED_DOMAINS` above, and we do not present
+unimplemented controls.

@@ -4,13 +4,39 @@ services:
   orchestrator:
     build: .
     ports:
+      # Published on every interface on purpose: this UI is used from a phone and a
+      # second PC on the LAN (the maintainer's decision, 2026-12-16). That is only safe
+      # because the admin API always asks for a token now: with none supplied, this
+      # container makes one up on its first start, saves it in the locfinch-data
+      # volume, and demands it on every admin call. Read that token with
+      #   python -m app.admin_token --show
+      # run inside this service. To choose the value yourself, set the admin-token
+      # variable in the .env file this service reads when it exists; to replace a
+      # generated one, run the same module's --rotate there. Never turn on the
+      # unauthenticated switch on a network you do not control: it is the single
+      # setting that makes this published port an open administrative console.
       - "8000:8000"
     environment:
       # The host's own Ollama answers on the machine's 11434, not inside this
       # container; localhost:11434 from inside would be refused (verified).
+      # host.docker.internal resolves to it from inside the container (verified:
+      # GET /api/version answered 0.40.22 from inside this service, 2026-12-17).
       # With the local-llm profile below instead, the profile's LLM card names
       # the container explicitly and this line is simply unused.
       - LF_OLLAMA_BASE_URL=http://host.docker.internal:11434
+      # Home Assistant. Nothing about your instance belongs in this committed file. Set the
+      # address and the access token in the .env file this service already reads (the
+      # env_file line below) — git ignores it and .env.example documents both names — or set
+      # them on the Home & devices page inside the app (ADR-094), which wins field by field
+      # and needs no restart. A long-lived Home Assistant token written here is one careless
+      # `git add` away from being public. If a token ever does land in a commit, revoke
+      # it in Home Assistant (profile -> Security -> long-lived access tokens) rather
+      # than only deleting the line: the old value stays valid and the history keeps it.
+      # With no address anywhere the app builds no Home Assistant client at all and
+      # /api/v1/ha answers {"configured": false}, so a token on its own does nothing. An HA
+      # address typed into the Ollama variable above points the language model at Home
+      # Assistant and leaves Home Assistant unconfigured at the same time.
+      - LF_HA_URL=${LF_HA_URL:-}
       # ADR-058: the shipped defaults name faster-whisper (STT) and Goldfinch (TTS),
       # and the default image now installs them. Whisper's base.en weights come
       # from Hugging Face on the first call that needs them; pointing HF_HOME at the

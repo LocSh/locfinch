@@ -31,7 +31,9 @@ import re
 from collections import deque
 
 from ..config import get_settings
-from ..events.schemas import Event, EventType
+from ..events.schemas import Event, EventType, make_event
+from ..providers.failures import human_cause
+from . import failurelog
 from . audio_out import PcmOutBuffer
 from . expressive import render, pcm_scale
 
@@ -64,6 +66,13 @@ class SpeakPipeline:
         self._pending = ""
         self._active_gen: int | None = None
         self.sentences_spoken = 0
+        # A voice that has died says nothing, which looks exactly like a call with
+        # nothing left to say. One event per call explains it; see _worker.
+        self._tts_reported = False
+        # The mirror of that: the first audio of a generation announced once, so a
+        # voice that starts producing again can retract its own complaint on the
+        # call page instead of leaving a stale claim up. One per generation.
+        self._speech_announced: int | None = None
 
     def start(self) -> None:
         self._task = asyncio.get_running_loop().create_task(self._run())
@@ -140,6 +149,27 @@ class SpeakPipeline:
                 return True
             await self._outbuf.wait_room()  # bounded: wakes on take, on clear, or on the beat
 
+    def _announce_speech(self, gen: int) -> None:
+        """Tell the session that audio for this generation now exists (ADR-086).
+
+        This is the event the client has been waiting for to be allowed to clear a
+        ``stage: "tts"`` complaint: until now v1 reserved ``assistant.speech.started``
+        but never sent it, so a voice that recovered left its own error on screen.
+        The statement is deliberately narrow -- audio was synthesized and handed to
+        the downlink buffer. Nothing here claims a person heard it: delivery from the
+        server to a speaker is WebRTC's business, and a headless test cannot hear it
+        either. Emitted once per generation, at the first real chunk (a timing beat
+        is silence, not speech).
+        """
+        if self._speech_announced == gen:
+            return
+        self._speech_announced = gen
+        self._bus.publish(make_event(
+            EventType.ASSISTANT_SPEECH_STARTED, self.session_id,
+            generation_id=gen,
+            payload={"engine": getattr(self._tts, "name", "unknown")},
+        ))
+
     async def _worker(self) -> None:
         while True:
             while not self._sent_q:
@@ -197,6 +227,11 @@ class SpeakPipeline:
                                 stale = True
                                 break
                             self._outbuf.put(data)
+                            # Narrow claim, and it is the useful one: this reply now
+                            # has audio on its way (ADR-086). Called after the put, so
+                            # a client that clears a voice complaint on this event is
+                            # not being told the pipeline works when it merely started.
+                            self._announce_speech(gen)
                         if stale:
                             break
                         spoke = True
@@ -207,8 +242,28 @@ class SpeakPipeline:
                     # counts SENTENCES folded into the call, not calls: coarser
                     # chunks must not silently change what the tests count
                     self.sentences_spoken += len(chunk)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - a dead voice still says one thing
                 import logging
 
                 logging.getLogger("locfinch.speak").warning(
                     "tts failed for session %s", self.session_id, exc_info=True)
+                if not self._tts_reported:
+                    # A voice engine that cannot synthesize leaves the call looking
+                    # calm and finished: the text arrives, no sound does, and it reads
+                    # as a broken speaker at the far end. Say so once on the session;
+                    # each further failure stays in the log. The clause below comes
+                    # from app/providers/failures.py, which builds it from the
+                    # exception CLASS only: provider text can carry a URL or a key,
+                    # and this payload travels to the browser (ADR-083).
+                    self._tts_reported = True
+                    msg = (f"speech synthesis failed: "
+                           f"{human_cause(exc, 'the voice engine')}; the detail is in the log")
+                    self._bus.publish(make_event(
+                        EventType.PROVIDER_ERROR, self.session_id,
+                        generation_id=self._active_gen or 0,
+                        payload={"message": msg, "stage": "tts"},
+                    ))
+                    # Same sentence in the server's short memory, so the Diagnostics
+                    # page can answer this after the call has been hung up (ADR-085).
+                    failurelog.record(kind="provider.error", stage="tts",
+                                      session_id=self.session_id, message=msg)

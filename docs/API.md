@@ -2,14 +2,19 @@
 
 Base: `http://127.0.0.1:8000`. JSON everywhere. Interactive docs: `/docs` (FastAPI).
 
-**This file is kept in step with the running app:** the routes below are the routes the app
-exposes, and `GET /openapi.json` (plus the interactive `/docs`) is the authority on any single one of
-them. Keep each entry as a backticked HTTP method followed by the path.
+**This file is a tested contract:** a guard in the maintainer's development record
+(`backend/tests/test_api_docs.py`, which is not published here) compares the routes the app
+actually exposes (from its OpenAPI spec) with the `METHOD /path` entries written here — a route with
+no entry here fails, and an entry the app no longer has fails too. Keep entries as a backticked HTTP method followed by the path so the guard can
+read them.
 
 **Auth:** every `/api/v1/*` route except `/healthz` and `/version` requires
-`Authorization: Bearer <LF_ADMIN_TOKEN>` when a token is configured; with `LF_ADMIN_TOKEN`
-unset the API is unauthenticated (dev mode, warning logged). The control WebSocket uses the
-per-session `ws_token` returned at session creation instead.
+`Authorization: Bearer <admin token>` (ADR-070). That token is `LF_ADMIN_TOKEN` when the operator set
+one, and a token the server generated into its data directory on first run when they did not — read it
+back with `python -m app.admin_token --show`. A server that has no token answers admin routes with 503
+instead of serving them; only `LF_ALLOW_UNAUTHENTICATED=true` opts out, and it says so in the log and
+in `GET /api/v1/system`. The control WebSocket does **not** use this bearer token — it opens on a
+single-use pass from `POST /sessions/{id}/ws-ticket` (ADR-071, see *WebSocket* below).
 
 ## Health
 - `GET /api/v1/healthz` — `{status:"ok"}` (public)
@@ -46,15 +51,17 @@ per-session `ws_token` returned at session creation instead.
 - `GET /providers/presets` — curated voice presets: Kokoro ids with plain-language descriptions, Piper weights actually present on disk plus `tts.piper.voice_dir`, the folder that holds them and the folder a documented-but-missing weight downloads into on first speech (ADR-065), Goldfinch/Junco (expressive flag marks native sound-tag capability)
 
 ## Sessions & turns (`/api/v1`)
-- `POST /sessions` `{profile_id?, voice?}` → `{session_id, profile_id, ws_token, status, interruption_mode, smart_speech_ms, vad_override, ha_allowed_entities, ha_confirm_entities, voice}` (201)
+- `POST /sessions` `{profile_id?, voice?}` → `{session_id, profile_id, status, interruption_mode, smart_speech_ms, vad_override, ha_allowed_entities, ha_confirm_entities, voice}` (201).
+  No socket credential in the body: `ws_token` is only returned when `LF_WS_ALLOW_SESSION_TOKEN=true` re-enables the legacy address form (ADR-071).
+- `POST /sessions/{id}/ws-ticket` → `{session_id, ticket, expires_in_s}` (200) — one single-use pass for one control-socket connect: 30 s, spent on the way in, dropped when the session closes. Unknown/closed session → 404; 100 unused passes outstanding → 429. See *WebSocket* below and ADR-071.
 - `GET /sessions/{id}` → `{…, status, generation, interruption_mode, smart_speech_ms, vad_override, ha_allowed_entities, ha_confirm_entities, pending_confirms, speak, voice}`
 - `GET /sessions` → `{"sessions": [{"session_id", "profile_id", "status", "live", "created_at", "updated_at", "recordings": [names]}], "total"}` — history newest first.
   Recordings are listed by file name only: transcripts are streaming events and are
   never stored, so no conversation text is implied here (the Conversations page says so).
   - `ha_allowed_entities` is the profile's `home_assistant.allowed_entities` snapshotted at creation: exact entity_ids, domains or `domain.*` globs the assistant may *act on*, on top of the global domain allowlist (empty = unrestricted within those domains; a profile can only narrow, never widen). Targetless service calls are refused while non-empty; reads stay open. See ADR-021.
   - `ha_confirm_entities` is the profile's `home_assistant.confirm_entities` snapshotted at creation: entities whose service calls are parked for user approval instead of running (same pattern syntax). See ADR-022.
-  - `pending_confirms` is the live list `[{confirm_id, name, args, turn_id, expires_in_s}]` of actions awaiting approval (max 3, lazy 120 s expiry).
-- `POST /sessions/{id}/confirm` `{confirm_id, approve: true|false}` → `{approved, executed, ok?, result}` — approve/deny a parked action. **Approval re-runs the call through the full allowlist enforcement** (global domains + this profile's `ha_allowed_entities`); the gate delays, never bypasses. Unknown/already-resolved/expired id → 404. Emits `tool.confirm.resolved`. See ADR-022.
+  - `pending_confirms` is the live list `[{confirm_id, name, args, action, fingerprint, turn_id, expires_in_s}]` of actions awaiting approval (max 3, lazy 120 s expiry). `action` is a plain-language rendering of the **normalized** action — the one approval will run — and `fingerprint` is what that approval is bound to (ADR-069).
+- `POST /sessions/{id}/confirm` `{confirm_id, approve: true|false}` → `{approved, executed, ok?, result}` — approve or deny a parked action. Approval runs the **stored** action, after re-checking it against the permissions in force at approval time (global domains + this profile's `ha_allowed_entities`), and refuses if its fingerprint no longer matches the one shown — so an approval cannot be about entity A and execute against entity B, and an allowlist tightened while the card was open still applies (ADR-069). The entry is consumed by the read, so a replayed approval gets 404 and nothing runs twice. Unknown/already-resolved/expired id → 404. Emits `tool.confirm.resolved`. See ADR-022.
 - `POST /sessions/{id}/close` — tears down WebRTC + turn + marks closed
 - `POST /sessions/{id}/turns` `{"text": "…"}` (1–4000 chars) → 202 `{turn_id, generation_id}`
   (one live turn per session; starting one while another runs interrupts the old one)
@@ -121,6 +128,17 @@ per-session `ws_token` returned at session creation instead.
   provider loads the model again and pays that load time once, which the returned `note` states.
 - `GET /system/metrics/turns?limit=50` → most recent turns from the metrics table, pivoted:
   `{session_id, turn_id, ts, ttft_ms, duration_ms, chars}` (newest first; limit 1–500).
+- `GET /system/failures?limit=25` → the provider failures this process still remembers
+  (ADR-085): `{failures: [{ts, kind, stage, session_id, message}], remembered, dropped,
+  capacity, window_start, note}`. `kind` is `provider.error` or `assistant.error`; `stage`
+  is `llm` / `stt` / `tts`, or `turn` when an unexpected exception ended a reply and the
+  server does not know which provider was involved. `message` is the same sentence the client
+  was shown, built by `app/providers/failures.py` from the exception class, so it carries no
+  provider address, port or key. **In memory only** — cleared by a restart, capped at 50,
+  never written to disk; `dropped` counts the ones that already fell out, and `note` says
+  that the matching line for each one is in the server log behind the Logs page (with a
+  traceback where there was one — a `ProviderError` is logged as a warning line, an
+  unexpected exception with its traceback). Limit 1–100.
 - `GET /system/hardware` → what this machine can run (see ADR-045): `{hardware, sizing,
   fits, advice, not_measured}`. `hardware` carries only numbers a probe actually
   produced, each with the source that produced it (`memory_source`, `gpu_source`,
@@ -266,13 +284,31 @@ credential value.
 
 ## Home Assistant (`/api/v1/ha`) — Phase 7 (REST calls + WebSocket state push)
 Env-configured (`LF_HA_URL`, `LF_HA_TOKEN`, `LF_HA_ALLOWED_DOMAINS`). The token never appears in any response or log. The backend keeps a background HA WebSocket connection (`/api/websocket`, subscribe `state_changed`) that maintains an entity-state cache; it starts on first use and reconnects with capped backoff (1→30 s).
-- `GET /ha` — `{configured, hint}` when off; `{configured, base_url, allowed_domains, reachable, api_message?/error?, push: {connected, since}}` when on. `push.connected` tells whether states are currently WS-pushed (else REST fallback).
+- `GET /ha` — the connection in force and whether it answers: `{configured, url, url_source, has_token, token_length, token_source, allowed_domains, domains_source}`, plus `push: {connected, since}`, `reachable` and `api_message`/`error` once a client exists. When nothing is configured it adds `hint`. `*_source` is `database` (saved on the Integrations page), `environment` (`LF_HA_*` in `.env`) or `none`. The token value is in no response — see below. `push.connected` tells whether states are currently WS-pushed (else REST fallback).
+- `GET /ha/settings` — the same shape plus `saved` (whether a row exists) and, when unconfigured, a `hint`. This is what the Integrations page loads (ADR-094).
+- `PUT /ha/settings` partial `{url, token, allowed_domains}` → the connection now in force. A saved value beats its `.env` counterpart **field by field**, and the running backend is rewired immediately — no restart, no rebuild. `token` is write-only: a string sets one, `""` drops the stored one so the environment value applies again, omitting the key leaves it alone; the response reports `has_token`/`token_length`, never the value. Omitting `allowed_domains` leaves the environment list in charge; sending `[]` means the assistant is offered no devices at all. 422 for a non-http(s) address, an address with credentials, a bad port, whitespace in the address, a domain outside `[a-z][a-z0-9_]{0,40}`, more than 24 domains, or a token longer than 4096 characters. The token is stored Fernet-encrypted in the `app_settings` row with the same key as provider credentials, and appears in no response and no log line.
+- `DELETE /ha/settings` → forget the saved row; the `LF_HA_*` environment values are in force again.
+- `POST /ha/settings/test` `{url?, token?}` → `{ok, stage, reachable, token_ok, entities, api_message, error, used_token, url}`, saving nothing. The root (GET /api/) proves only the address, and it is not always credential-free — the maintainer's instance answers 401 there when the token is bad, which is read as Home Assistant speaking rather than as a wrong address — so this route always performs an authenticated read as well. `stage` is `url` (cannot be reached, or not answering as Home Assistant), `auth` (the address is fine, that token is not) or `ok`. A draft token is used for the probe and written nowhere.
 - `GET /ha/entities?domains=light,switch,climate` — filtered entities `{entity_id, domain, state, friendly_name}`. Served from the WS-pushed cache when the push link is connected; otherwise a point-in-time REST read.
-- `POST /ha/call` `{domain, service, data}` → `{ok, changed}`. 403 if `domain` not allowlisted, 422 on malformed names; HA 401 → 502, unreachable → 503.
-- Assistant tool loop (turns): when `ha_url` is set and the model reports `tools` (Ollama `/api/show`), turns offer `ha_list_entities` / `ha_get_state` / `ha_call_service` (domain enums = allowlist). Max 3 tool rounds per turn (`finish_reason: "tool_loop_limit"`); denials/HA errors come back as tool-result text, never exceptions. Emitted as `tool.call.started` / `tool.call.completed` events. If the call target matches the session's `ha_confirm_entities`, the call is parked (not run) and `tool.confirm.required` fires; resolving it via `POST /sessions/{id}/confirm` emits `tool.confirm.resolved`. See ADR-022.
+- `POST /ha/call` `{domain, service, data}` → `{ok, changed, observed}`. `changed` is how many entity states Home Assistant *echoed* in its service-call reply — frequently zero on a real instance even when the device did change, so it is not the outcome. `observed` is what the backend read back for the entities the call named (e.g. `{"light.living_room": "off"}`), from the pushed cache when the websocket is live, otherwise a per-entity REST read; a target it could not read is simply absent. 403 if `domain` not allowlisted, 422 on malformed names; HA 401 → 502, unreachable → 503.
+- Assistant tool loop (turns): when `ha_url` is set and the model reports `tools` (Ollama `/api/show`), turns offer `ha_list_entities` / `ha_get_state` / `ha_call_service` (domain enums = allowlist). Max 3 tool rounds per turn (`finish_reason: "tool_loop_limit"`); denials/HA errors come back as tool-result text, never exceptions. A successful call's tool result states the **read-back** state of each named target (`light.living_room is now "off"`); when no state can be read it says the command was sent and must not be reported as a device change (ADR-093). Emitted as `tool.call.started` / `tool.call.completed` events. If the call target matches the session's `ha_confirm_entities`, the call is parked (not run) and `tool.confirm.required` fires; resolving it via `POST /sessions/{id}/confirm` emits `tool.confirm.resolved`. See ADR-022.
 
 ## WebSocket
-- `GET /ws/control?session_id=..&token=<ws_token>` — streams Event v1 messages
-  (see EVENT_PROTOCOL.md). Client may send `{"type":"ping"}` → `{"type":"pong"}`.
-  Wrong token → close 4401; closed session → 4409. On disconnect the server tears down the
-  session's WebRTC after a 10 s grace unless a WS reconnects.
+- `GET /ws/control?session_id=..&ticket=<pass>` — streams Event v1 messages (see EVENT_PROTOCOL.md).
+  Client may send `{"type":"ping"}` → `{"type":"pong"}`; inbound text is capped at 8 KiB (over → error
+  frame then close 1009), JSON that is not an object is answered with an error frame, not a crash.
+  Gates, in order (ADR-071): `Origin` must be this same address or an entry of `LF_CORS_ORIGINS`
+  (`*` allows all; a non-browser client that sends no `Origin` is let through) → close 4403; the
+  `ticket` from `POST /sessions/{id}/ws-ticket` must exist, be unspent, unexpired and belong to
+  `session_id` → close 4401; unknown/closed session → close 4409; a second connect takes the session
+  over and the server closes the older socket with 4409, and that replaced socket does not run the
+  disconnect bookkeeping for a call the live socket still carries.
+  Legacy address form `?session_id=..&token=<ws_token>`: refused unless `LF_WS_ALLOW_SESSION_TOKEN=true`
+  (which then also puts the session-lifetime token back in the `POST /sessions` response, and logs on
+  each connect that the address holds a long-lived secret).
+  What a rejected handshake actually looks like from the client: the refusal happens before the
+  upgrade completes, so under uvicorn the peer gets a plain **HTTP 403 with no body** — the close
+  codes above (4403/4401/4409) are what the handler passes internally and what the **server log**
+  records with the reason. Which gate failed is never sent to the peer. Verified live, not assumed.
+  On the socket's own disconnect the server tears down the session's WebRTC after a 10 s grace unless
+  a WS reconnects.

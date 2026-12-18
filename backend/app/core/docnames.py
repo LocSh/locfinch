@@ -9,7 +9,7 @@ claim that a name still works tomorrow: the tables are a dated snapshot
 it and the live answer wins (see the ``/v1/models`` probes in
 ``providers/llm/*`` and ``core/discover.py``).
 
-Two honesty rules this table is held to:
+Two honesty rules the guard test in ``tests/test_docnames.py`` enforces:
 
 1. every table carries ``source`` — one label and one URL of the page the names
    came from — and every name is a string the provider prints, not a

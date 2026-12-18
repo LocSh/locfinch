@@ -163,6 +163,7 @@ export default function PersonalityPage() {
         <div className="vf-card space-y-2">
           <div className="text-xs uppercase tracking-wide text-[var(--vf-ink-dim)] mb-1">Which assistant</div>
           <select
+            aria-label="which assistant"
             value={target}
             onChange={(e) => loadTarget(e.target.value)}
             className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-64"
@@ -193,36 +194,41 @@ export default function PersonalityPage() {
               className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs w-48"
             />
           </label>
-          <label className="flex items-center gap-1 text-sm">
+          {/* The three dropdowns size themselves to their longest option, and the
+              personality one is a whole sentence: at a phone width that pushed the
+              document to 557 px inside a 390 px window. min-w-0 lets a flex item
+              shrink below its content, and max-sm:w-full makes it the row on a
+              narrow screen. Nothing changes at desktop widths. */}
+          <label className="flex flex-wrap items-center gap-1 text-sm">
             <span className="text-[var(--vf-ink-dim)]">Personality</span>
             <select
               value={personal}
               onChange={(e) => setPersonal(e.target.value)}
-              className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs"
+              className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs min-w-0 max-sm:w-full"
             >
               {Object.entries(PERSONALITIES).map(([k, v]) => (
                 <option key={k} value={k}>{v}</option>
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-1 text-sm">
+          <label className="flex flex-wrap items-center gap-1 text-sm">
             <span className="text-[var(--vf-ink-dim)]">Response length</span>
             <select
               value={length}
               onChange={(e) => setLength(e.target.value)}
-              className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs"
+              className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs min-w-0 max-sm:w-full"
             >
               {Object.keys(LENGTHS).map((k) => (
                 <option key={k} value={k}>{k}</option>
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-1 text-sm">
+          <label className="flex flex-wrap items-center gap-1 text-sm">
             <span className="text-[var(--vf-ink-dim)]">Formality</span>
             <select
               value={form}
               onChange={(e) => setForm(e.target.value)}
-              className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs"
+              className="bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs min-w-0 max-sm:w-full"
             >
               {Object.keys(FORMALITY).map((k) => (
                 <option key={k} value={k}>{k}</option>
@@ -260,6 +266,7 @@ export default function PersonalityPage() {
         <div className="vf-card space-y-2">
           <div className="text-[16px] font-semibold tracking-[-0.01em]">Write it yourself</div>
           <textarea
+            aria-label="the prompt, exactly as it will be saved"
             rows={4}
             value={raw}
             onChange={(e) => setRaw(e.target.value)}

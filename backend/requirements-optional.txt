@@ -6,6 +6,6 @@ faster-whisper==1.2.1
 piper-tts==1.9.0
 # LF_TTS_ENGINE=goldfinch needs (the two voices ship inside the wheel, ~44 MB ONNX each):
 flockspeech==0.2.3
-# flockspeech's phonemizer, which carries a GPL-3.0 dependency chain:
+# flockspeech's phonemizer, which carries a GPL-3.0 dependency chain (tracked in the maintainer's known-issues list):
 phonemizer==3.6.0
 espeakng-loader

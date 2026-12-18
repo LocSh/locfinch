@@ -240,6 +240,7 @@ export default function BackupPage() {
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
             className="bg-zinc-950 border border-zinc-700 rounded-md p-2 w-full h-32 font-mono text-xs"
+            aria-label="the settings file to import"
             placeholder={'paste the file contents here'}
           />
           <button onClick={runImport} disabled={!importText.trim()} className="vf-btn disabled:opacity-40">

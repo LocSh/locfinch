@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type SystemStatus, type TurnMetric, type VadConfig } from '../lib/api'
+import { api, type FailureLog, type SystemStatus, type TurnMetric, type VadConfig } from '../lib/api'
 import PageHero from '../components/PageHero'
 
 const VAD_LABELS: Record<keyof VadConfig, string> = {
@@ -10,15 +10,29 @@ const VAD_LABELS: Record<keyof VadConfig, string> = {
   pad_ms: 'Segment padding (ms)',
 }
 
+// Words for the `stage` field of provider.error (ADR-081/085). `turn` is not a guess
+// at a provider: it is the net under a reply, where the server genuinely does not
+// know which stage was involved, and the page says so rather than picking one.
+const STAGE_LABELS: Record<string, string> = {
+  llm: 'the language model',
+  stt: 'speech recognition',
+  tts: 'the voice engine',
+  turn: 'a reply (stage unknown)',
+}
+
 export default function DiagnosticsPage() {
   const [info, setInfo] = useState<SystemStatus | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [vad, setVad] = useState<VadConfig | null>(null)
   const [vadMsg, setVadMsg] = useState<string | null>(null)
   const [turns, setTurns] = useState<TurnMetric[] | null>(null)
+  const [fails, setFails] = useState<FailureLog | null>(null)
 
   const loadTurns = () =>
     api.system.turnMetrics(25).then(setTurns).catch(() => setTurns(null))
+
+  const loadFails = () =>
+    api.system.failures(25).then(setFails).catch(() => setFails(null))
 
   useEffect(() => {
     api.system
@@ -29,6 +43,7 @@ export default function DiagnosticsPage() {
       })
       .catch((e) => setErr(String(e)))
     loadTurns()
+    loadFails()
   }, [])
 
   async function save() {
@@ -123,6 +138,56 @@ export default function DiagnosticsPage() {
           {vadMsg && <div className="vf-warnbox">{vadMsg}</div>}
         </div>
       )}
+
+      <div className="vf-card space-y-2">
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-semibold text-[var(--vf-ink)]">
+            Provider failures this server still remembers
+          </div>
+          <button onClick={loadFails} className="vf-btn">Read them again</button>
+        </div>
+        <p className="text-xs text-[var(--vf-ink-dim)]">
+          When speech recognition, the voice engine or the language model fails, the call in front of you
+          is told at the time. This is that same sentence kept afterwards, so &ldquo;something stopped
+          working an hour ago&rdquo; has an answer instead of a shrug.
+        </p>
+        {!fails ? (
+          <p className="text-xs text-[var(--vf-ink-dim)]">The server did not answer this question.</p>
+        ) : fails.failures.length === 0 ? (
+          <p className="text-xs text-[var(--vf-ink-dim)]">
+            Nothing has failed since this server started. That is a real answer, not a missing one.
+          </p>
+        ) : (
+          <>
+            <div className="vf-warnbox">
+              In memory only: the newest {fails.capacity} failures since the server started,
+              {' '}{fails.remembered} kept here
+              {fails.dropped > 0 ? `, ${fails.dropped} older ones already dropped` : ''}. A restart
+              clears this list; the matching server log line for each one is on the Logs page.
+            </div>
+            <table className="text-xs w-full max-w-4xl">
+              <thead className="text-left text-[var(--vf-ink-dim)]">
+                <tr>
+                  <th className="py-1 pr-2 font-normal">When</th>
+                  <th className="py-1 pr-2 font-normal">Which part</th>
+                  <th className="py-1 pr-2 font-normal">What that call was told</th>
+                  <th className="py-1 font-normal">Session</th>
+                </tr>
+              </thead>
+              <tbody>
+                {fails.failures.map((f, i) => (
+                  <tr key={`${f.ts}-${i}`} className="border-t border-[var(--vf-line)]">
+                    <td className="py-1 pr-2 font-mono whitespace-nowrap">{new Date(f.ts).toLocaleString()}</td>
+                    <td className="py-1 pr-2">{STAGE_LABELS[f.stage] ?? f.stage}</td>
+                    <td className="py-1 pr-2">{f.message}</td>
+                    <td className="py-1 font-mono">{f.session_id ? f.session_id.slice(0, 8) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </div>
 
       <div className="vf-card space-y-2">
         <div className="flex items-center justify-between gap-3">

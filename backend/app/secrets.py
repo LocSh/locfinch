@@ -1,12 +1,23 @@
-"""Secrets at rest: Fernet-encrypted credential blobs (ADR/security). Key from env or generated file.
+"""Secrets at rest: Fernet-encrypted credential blobs. Key from env or a generated file.
 
-Honesty: the app still has NO user-supplied provider credential path — every endpoint is
-configured from the environment (LF_OLLAMA_BASE_URL, LF_HA_URL/LF_HA_TOKEN), and the `credentials`
-DB table is defined but never written. So today this store generates and keeps the key at rest, but
-there is nothing to encrypt yet. What IS verified by tests: the generated key is stable across
-processes (survives a restart while the data volume does), the file is written atomically, and an
-unreadable key file raises SecretKeyUnreadable with actionable guidance instead of a bare
-cryptography error.
+What this actually protects (corrected 2026-12-16; the paragraph here used to say the
+opposite, from a round when no credential had ever been written): a provider credential
+entered on the provider pages is Fernet-encrypted into the `credentials` table's
+`enc_blob` column (`core/providercfg.py:_put_secret`) and decrypted only when a provider
+is built or explicitly revealed. The key comes from `LF_SECRET_KEY` or, when that is
+unset, `data_dir/secret.key` — generated once, written atomically, mode 0600 where the
+OS supports it, reused on restart.
+
+Pinned by tests rather than claimed: `tests/test_provider_configs.py` reads the row back
+and asserts the plaintext is not in `enc_blob` and that a Fernet token (`gAAAAA…`) is,
+then decrypts it for the provider; `tests/test_secret_key.py` pins that the generated key
+survives a restart, that `LF_SECRET_KEY` wins over the file, and that a corrupt key file
+raises SecretKeyUnreadable with actionable guidance instead of a bare cryptography error.
+
+The honest limit: encryption at rest is only as strong as the key's location. With the key
+in the same data directory, anyone who can read that directory can read the credentials —
+what this stops is a database copy or a backup leaking a plaintext key. `SECURITY.md` at
+the repository root states this the same way.
 """
 from __future__ import annotations
 

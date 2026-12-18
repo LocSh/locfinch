@@ -338,6 +338,5 @@ async def report() -> dict:
             "fits": _fit_rows(facts),
             "advice": _advice(facts),
             "not_measured": ["throughput and latency: nothing here times anything; "
-                             "figures quoted in the documentation were measured on the "
-                             "maintainer's machine, and the measurement notes are not "
-                             "part of this repository"]}
+                             "the measured numbers live in docs/TTS_PROVIDER_COMPARISON.md "
+                             "and docs/STT_EVALUATION.md"]}

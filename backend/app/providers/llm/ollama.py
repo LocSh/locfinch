@@ -1,4 +1,4 @@
-"""Ollama-native LLM adapter using Ollama's native /api endpoints.
+"""Ollama-native LLM adapter using Ollama's native /api endpoints (ARCHITECTURE §6).
 
 Honesty notes:
 - Capabilities (tools/thinking/vision) are read from Ollama's own /api/show
@@ -118,28 +118,39 @@ class OllamaLLM(LLMProvider):
                 payload["think"] = bool(settings["think"])
             if tools:
                 payload["tools"] = tools
-            async with self._client.stream("POST", "/api/chat", json=payload) as resp:
-                if resp.status_code != 200:
-                    body = (await resp.aread()).decode(errors="replace")[:300]
-                    raise ProviderError(f"Ollama chat HTTP {resp.status_code}: {body}")
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    try:
-                        obj = json.loads(line)
-                    except json.JSONDecodeError as exc:
-                        raise ProviderError("malformed NDJSON line from Ollama") from exc
-                    if obj.get("error"):
-                        raise ProviderError(f"Ollama: {obj['error']}")
-                    msg = obj.get("message") or {}
-                    delta = msg.get("content")
-                    if delta:
-                        yield {"text": delta}
-                    for tc in msg.get("tool_calls") or []:
-                        yield {"tool_call": tc}
-                    if obj.get("done"):
-                        yield {"done": True, "finish_reason": obj.get("done_reason") or "stop"}
-                        return
+            try:
+                async with self._client.stream("POST", "/api/chat", json=payload) as resp:
+                    if resp.status_code != 200:
+                        body = (await resp.aread()).decode(errors="replace")[:300]
+                        raise ProviderError(f"Ollama chat HTTP {resp.status_code}: {body}")
+                    async for line in resp.aiter_lines():
+                        if not line:
+                            continue
+                        try:
+                            obj = json.loads(line)
+                        except json.JSONDecodeError as exc:
+                            raise ProviderError("malformed NDJSON line from Ollama") from exc
+                        if obj.get("error"):
+                            raise ProviderError(f"Ollama: {obj['error']}")
+                        msg = obj.get("message") or {}
+                        delta = msg.get("content")
+                        if delta:
+                            yield {"text": delta}
+                        for tc in msg.get("tool_calls") or []:
+                            yield {"tool_call": tc}
+                        if obj.get("done"):
+                            yield {"done": True, "finish_reason": obj.get("done_reason") or "stop"}
+                            return
+            except httpx.HTTPError as exc:
+                # A refused connection (Ollama not running on the host -- measured on
+                # a real box) or a stream that dies mid-turn arrives as raw
+                # httpx.ConnectError. Every other failure in this adapter is reported
+                # as ProviderError so the turn can say so out loud; this one was not,
+                # which ended the turn in silence. Named by class only, because
+                # httpx's own text repeats the base URL, and a URL does not belong in
+                # an event on screen.
+                raise ProviderError(
+                    f"Ollama request failed: {exc.__class__.__name__}") from exc
         return _gen()
 
     # -- explicit model pull (never implicit) ----------------------------------

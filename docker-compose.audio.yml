@@ -5,7 +5,7 @@
 # (identical to the shipped defaults, so the deploy reads its own config) and keeps
 # the Hugging Face cache in the named volume. Goldfinch needs phonemizer +
 # espeakng-loader alongside flockspeech; that GPL-3.0 dependency chain is flagged
-# for anyone with a licensing posture to check. Usage:
+# in the maintainer's known-issues list for the licensing review. Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.audio.yml build
 #   docker compose -f docker-compose.yml -f docker-compose.audio.yml up -d
 # Weights download ONCE into the named volume (HF cache + data/tts-voices) on first
@@ -24,12 +24,16 @@ services:
       # Goldfinch voices are built into the wheel: "goldfinch" (relaxed US-English,
       # sound tags honored) and "junco" (neutral reading voice, tags ignored).
       - LF_TTS_VOICE=goldfinch
-      # Fallback the owner can switch to: LF_TTS_ENGINE=piper + LF_TTS_VOICE=en_US-lessac-medium.
+      # Fallback the maintainer can switch to: LF_TTS_ENGINE=piper + LF_TTS_VOICE=en_US-lessac-medium.
       # Whisper weights land in the locfinch-data volume, not the ephemeral home.
       - HF_HOME=/app/data/hf-cache
       # The host's running Ollama (wizard's local mode picks it; containers on
       # Windows reach the host through host.docker.internal).
       - LF_OLLAMA_BASE_URL=http://host.docker.internal:11434
     env_file:
+      # Not required: a clone of this repository has no .env.audio, and the deploy
+      # still works without one because the app mints its own admin token on first
+      # start (ADR-070). The maintainer's copy keeps LF_ADMIN_TOKEN and the Home
+      # Assistant token here, and compose reads it when it exists.
       - path: .env.audio
-        required: true
+        required: false

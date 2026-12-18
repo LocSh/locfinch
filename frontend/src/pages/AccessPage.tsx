@@ -117,7 +117,7 @@ export default function AccessPage() {
       </div>
 
       <div className="vf-stack">
-        {error && <div className="text-sm text-[var(--vf-err)]">{error}</div>}
+        {error && <div role="alert" className="text-sm text-[var(--vf-err)]">{error}</div>}
 
         <div className="vf-card space-y-3">
           <div className="text-[16px] font-semibold tracking-[-0.01em]">Text size</div>
@@ -155,6 +155,11 @@ export default function AccessPage() {
 
         <div className="vf-card space-y-2">
           <div className="text-[16px] font-semibold tracking-[-0.01em]">Big status — never guess what stage you are in</div>
+          {/* The page promises you never have to guess the stage. For a screen
+              reader that promise needs a live region, because these blocks appear
+              and disappear rather than changing text in place: without aria-live the
+              stage changes and nothing is said. (ADR-089) */}
+          <div role="status" aria-live="polite" className="space-y-2">
           {listening && (
             <div className="px-4 py-2 rounded bg-[var(--vf-ok)] text-2xl font-bold text-[var(--vf-bg)]">LISTENING — the microphone is live</div>
           )}
@@ -164,10 +169,13 @@ export default function AccessPage() {
           {micState === 'error' && (
             <div className="px-4 py-2 rounded bg-[var(--vf-err)] text-2xl font-bold text-[var(--vf-bg)]">MIC PROBLEM — see the words below</div>
           )}
-          {micError && <div className="text-sm text-[var(--vf-ink)]">{micError}</div>}
+          </div>
+          {micError && <div role="alert" className="text-sm text-[var(--vf-ink)]">{micError}</div>}
+          <div role="status" aria-live="polite">
           {speaking && (
             <div className="px-3 py-1 rounded bg-[var(--vf-accent-2)] text-lg font-bold text-[var(--vf-bg)]">THE ASSISTANT IS SPEAKING</div>
           )}
+          </div>
           <div className="vf-warnbox">
             The indicator reacts to the live session; it is the same state machine the main page uses — big on purpose.
           </div>
@@ -175,23 +183,26 @@ export default function AccessPage() {
 
         <div className="vf-card space-y-2">
           <div className="text-[16px] font-semibold tracking-[-0.01em]">Captions — what the assistant is saying, in words</div>
+          <div role="status" aria-live="polite">
           {liveReply !== '' && (
             <div className="vf-quote text-lg">{liveReply}</div>
           )}
           {liveReply === '' && <div className="text-xs text-[var(--vf-ink-dim)]">No reply in flight — captions fill as the assistant talks, word for word.</div>}
           {thinking && <div className="text-xs text-[var(--vf-ink-dim)]">thinking — the assistant is composing its reply</div>}
+          </div>
         </div>
 
         <div className="vf-card space-y-3">
           <div className="text-[16px] font-semibold tracking-[-0.01em]">Hands-free &amp; keyboard</div>
           <div className="px-3 py-1 rounded bg-zinc-950 text-sm font-mono text-[var(--vf-ink)]">
-            {' '} (hold) — talk while held, release ends the mic  ·  x — interrupt  ·  Enter — send the typed line below
+            <kbd className="vf-kbd">Space</kbd> (hold) — talk while held, release ends the mic  ·  <kbd className="vf-kbd">x</kbd> — interrupt  ·  <kbd className="vf-kbd">Enter</kbd> — send the typed line below
           </div>
           <textarea
             rows={3}
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             className="bg-zinc-950 border border-zinc-700 rounded-md p-2 w-full h-24 font-mono text-sm"
+            aria-label="what to say"
             placeholder={'type instead of talking — Enter or the button sends it'}
           />
           <button onClick={() => { void s.sendTurn() }} disabled={!typed.trim()} className="vf-btn disabled:opacity-40">
@@ -202,7 +213,7 @@ export default function AccessPage() {
             the short log above shows what each keypress actually did.
           </div>
           {logLines.length > 0 && (
-            <div className="px-2 py-1 rounded bg-zinc-950 space-y-1">
+            <div role="log" aria-live="polite" className="px-2 py-1 rounded bg-zinc-950 space-y-1">
               {logLines.map((l, i) => (
                 <div key={i} className="text-xs font-mono text-[var(--vf-ink-dim)]">{l}</div>
               ))}
