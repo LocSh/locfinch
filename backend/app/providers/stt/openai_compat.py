@@ -22,6 +22,7 @@ import httpx
 
 from .base import SegmentSTT
 from ..base import HealthReport
+from ..failures import exception_label, provider_body, redact_url
 from ..llm.ollama import ProviderError
 
 log = logging.getLogger("locfinch.stt.openai_compat")
@@ -76,13 +77,19 @@ class OpenAICompatSTT(SegmentSTT):
                                  files={"file": ("segment.wav", self._wav(pcm16_mono_16k),
                                                 "audio/wav")})
         except httpx.TimeoutException as exc:
-            raise ProviderError(f"STT endpoint timed out: {self.base_url}") from exc
+            raise ProviderError(
+                f"STT request timed out at {redact_url(self.base_url)}") from exc
         except httpx.HTTPError as exc:
-            raise ProviderError(f"STT endpoint unreachable: {exc}") from exc
+            # The address, scrubbed of any credential, because the operator has to
+            # know which of their endpoints died — but never exc's own text, which
+            # httpx builds from the request URL (ADR-096).
+            raise ProviderError(
+                f"STT request failed at {redact_url(self.base_url)} "
+                f"({exception_label(exc)})") from exc
         if r.status_code == 401 or r.status_code == 407:
             raise ProviderError(f"STT endpoint rejected the credential (HTTP {r.status_code})")
         if r.status_code != 200:
-            raise ProviderError(f"STT HTTP {r.status_code}: {r.text[:200]}")
+            raise ProviderError(f"STT HTTP {r.status_code}: {provider_body(r.text, 200)}")
         try:
             body = r.json()
         except ValueError as exc:
@@ -103,9 +110,14 @@ class OpenAICompatSTT(SegmentSTT):
             async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=4.0)) as c:
                 r = await c.get(f"{self.base_url}/v1/models", headers=self._headers())
         except httpx.TimeoutException:
-            return HealthReport(ok=False, detail=f"endpoint unreachable: {self.base_url}")
+            return HealthReport(ok=False,
+                                detail="endpoint unreachable: connection attempt timed "
+                                       f"out at {redact_url(self.base_url)}")
         except httpx.HTTPError as exc:
-            return HealthReport(ok=False, detail=f"endpoint unreachable: {exc}")
+            return HealthReport(ok=False,
+                                detail="endpoint unreachable: connection attempts failed "
+                                       f"at {redact_url(self.base_url)} "
+                                       f"({exception_label(exc)})")
         if r.status_code in (401, 407):
             return HealthReport(ok=False, detail="credential rejected by this endpoint")
         if r.status_code != 200:

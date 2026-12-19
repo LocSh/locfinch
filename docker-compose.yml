@@ -16,6 +16,15 @@ services:
       # unauthenticated switch on a network you do not control: it is the single
       # setting that makes this published port an open administrative console.
       - "8000:8000"
+    extra_hosts:
+      # The two lines above and below assume the container can name the host. Docker
+      # Desktop (Windows/macOS) injects host.docker.internal for you; native Docker on
+      # Linux does not, so on a Linux box the shipped default and any provider card
+      # pointing at host.docker.internal fail with a bare "model list failed
+      # (ConnectError)". Mapping the name to the container's default gateway is a
+      # no-op where the name already exists and makes the same default resolve on a
+      # Linux host — no LAN IP, no hand-edited compose file.
+      - "host.docker.internal:host-gateway"
     environment:
       # The host's own Ollama answers on the machine's 11434, not inside this
       # container; localhost:11434 from inside would be refused (verified).

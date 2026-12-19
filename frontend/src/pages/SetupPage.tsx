@@ -90,7 +90,7 @@ const FIELD_LABEL: Record<string, string> = {
 // and the shipped defaults already carry the tightened guard / clean render.
 const STT_TUNING = new Set([
   'vad_filter', 'no_speech_threshold', 'log_prob_threshold',
-  'beam_size', 'min_segment_duration_s',
+  'beam_size', 'min_segment_duration_s', 'cpu_threads',
 ])
 // goldfinch render dials (ADR-042): the engine's own defaults are sane, so the
 // wizard just points at the card where the maintainer can tune pacing later.

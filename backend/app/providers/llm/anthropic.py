@@ -32,11 +32,16 @@ Honesty notes:
   every model." The profile's sampling dials (see core.profiles) are therefore
   dropped here on purpose, and ``test()`` says so in its detail line.
 - Tool calling is declared by the configuration and verified by ``test()`` (ADR-005):
-  a ``tool_call`` is reported only when a ``tool_use`` content block really arrived.
-- The engine's tool-result turn (``{"role": "tool", "tool_name": ..., "content": ...}``)
-  carries no Anthropic ``tool_use_id``, so it cannot become a native ``tool_result``
-  block. It is re-sent as an ordinary user line and the assistant turn that only
-  carried tool calls is dropped; that is a real loss, stated rather than hidden.
+  a ``tool_call`` is reported only when a ``tool_use`` content block really arrived,
+  and ``model_capabilities()`` answers the orchestrator with the same declaration.
+- The engine's tool round is the canonical one from ``providers/llm/toolcall.py``,
+  which carries the provider's call id, so a round can go back as a native
+  ``tool_use`` / ``tool_result`` pair — which is what this adapter does whenever
+  every call in the round has a result to answer it. A round that has no result for
+  each call (a history written before call ids were carried, or a turn that was cut
+  short) still goes back the way it used to: the assistant turn is dropped and the
+  result re-sent as an ordinary user line naming the tool. That is a real loss,
+  stated rather than hidden, and it is only reached when there is nothing to pair on.
 - Model listing reads only the fields the models page documents; ``supports_tools``
   stays ``None`` (unknown) because this adapter verifies tool use instead of
   trusting a capability field.
@@ -49,7 +54,9 @@ import logging
 import httpx
 
 from ..base import HealthReport, LLMCap, LLMProvider, ModelInfo
+from ..failures import exception_label, provider_body
 from ..llm.ollama import ProviderError
+from .toolcall import call_name, normalize_call, parse_arguments
 
 log = logging.getLogger("locfinch.llm.anthropic")
 
@@ -128,7 +135,8 @@ class AnthropicLLM(LLMProvider):
                         break
                     after = str(page["last_id"])
         except httpx.HTTPError as exc:
-            raise ProviderError(f"model list failed: {exc}") from exc
+            raise ProviderError(
+                f"model list failed ({exception_label(exc)})") from exc
         return out
 
     # -- request body ---------------------------------------------------------
@@ -138,26 +146,91 @@ class AnthropicLLM(LLMProvider):
         The reference keeps the system prompt out of ``messages``, in the top-level
         ``system`` field, and ``messages`` entries carry a user/assistant role. The
         docs also say consecutive user or assistant turns are combined into one turn,
-        so the alternation is left to the API."""
+        so the alternation is left to the API.
+
+        A tool round is replayed the way this API asks for it: the assistant turn
+        becomes ``tool_use`` blocks and each result becomes a ``tool_result`` block
+        keyed to its call. A ``tool_use`` block cannot be sent without an ``id``, and
+        a ``tool_result`` cannot be sent without the id it answers — so when the
+        provider never gave one (the engine's shape allows for that), an id is minted
+        for this request and used for both halves. That minted id is never shown to
+        anyone as if Claude had sent it; it is plumbing inside one request.
+
+        A round whose calls do not all have results cannot be expressed this way, and
+        it goes back the way it always did here: the assistant turn is dropped and
+        each result re-sent as a user line naming the tool.
+        """
         system_parts: list[str] = []
         chat: list[dict] = []
-        for m in messages:
+        index = 0
+        minted = 0
+        while index < len(messages):
+            m = messages[index]
             role = m.get("role")
             content = m.get("content") or ""
             if role == "system":
                 if content:
                     system_parts.append(str(content))
+                index += 1
+            elif role == "assistant" and m.get("tool_calls"):
+                calls = m["tool_calls"] or []
+                following = index + 1
+                results: list[dict] = []
+                while following < len(messages) and messages[following].get("role") == "tool":
+                    results.append(messages[following])
+                    following += 1
+                if calls and len(results) >= len(calls):
+                    blocks: list[dict] = []
+                    if content:
+                        blocks.append({"type": "text", "text": str(content)})
+                    ids: list[str] = []
+                    for raw_call in calls:
+                        call = normalize_call(raw_call)
+                        minted += 1
+                        call_id = str(call.get("id") or f"toolu_locfinch_{minted}")
+                        ids.append(call_id)
+                        blocks.append({"type": "tool_use", "id": call_id,
+                                       "name": call["function"]["name"],
+                                       "input": call["function"]["arguments"]})
+                    chat.append({"role": "assistant", "content": blocks})
+                    for res, call_id in zip(results, ids):
+                        chat.append({"role": "user", "content": [
+                            {"type": "tool_result", "tool_use_id": call_id,
+                             "content": str(res.get("content") or "")}]})
+                    index = following
+                else:
+                    # No id to hang this on: the documented fallback, in order.
+                    for res in results:
+                        chat.append({"role": "user",
+                                     "content": f"Result of the {res.get('tool_name') or 'tool'} "
+                                                f"call: {res.get('content') or ''}"})
+                    index = following if results else index + 1
             elif role in ("user", "assistant"):
-                if role == "assistant" and not content and m.get("tool_calls"):
-                    continue  # an assistant turn that only carried tool calls
                 chat.append({"role": role, "content": content})
+                index += 1
             elif role == "tool":
-                # no Anthropic tool_use_id to hang this on (see the module docstring),
-                # so the result returns as plain user text naming the tool
+                # a stray result turn with no assistant round before it: plain text,
+                # because there is no tool_use block for it to answer
                 chat.append({"role": "user",
                              "content": f"Result of the {m.get('tool_name') or 'tool'} "
                                         f"call: {content}"})
+                index += 1
+            else:
+                index += 1
         return "\n\n".join(system_parts), chat
+
+    async def model_capabilities(self, model: str) -> list[str]:
+        """What this configuration may be asked to do, as ``core.orchestrator`` reads it.
+
+        Home Assistant tools are offered only when this says ``"tools"``. Anthropic's
+        models page does not carry a per-model tool capability the adapter could read
+        (and ``supports_tools`` stays ``None`` above for the same reason), so the
+        answer is the configuration's declaration — the one ``test()`` verifies by
+        sending a real ``tool_use`` schema and reporting "tool calling verified" or
+        "this call returned prose only" (ADR-005). A card that never declared tool
+        calling gets no device tools, which is the safe direction.
+        """
+        return ["tools"] if LLMCap.TOOLS in self.capabilities else []
 
     def _tools(self, tools: list[dict]) -> list[dict]:
         """Engine tool cards -> the native {name, description, input_schema} shape.
@@ -194,8 +267,12 @@ class AnthropicLLM(LLMProvider):
                         # page; the key is never echoed, only the fact that it failed
                         raise ProviderError("credential rejected by this endpoint")
                     if r.status_code != 200:
-                        body = (await r.aread()).decode("utf-8", "replace")
-                        raise ProviderError(f"HTTP {r.status_code}: {body[:300]}")
+                        # provider_body: scrubbed, one line, capped. An error body is
+                        # the one place a relay gets to write into a message a screen
+                        # shows, and relays answer bad requests by quoting the request
+                        # back — headers included.
+                        body = provider_body((await r.aread()).decode("utf-8", "replace"))
+                        raise ProviderError(f"HTTP {r.status_code}: {body}")
                     async for line in r.aiter_lines():
                         if not line or not line.startswith("data:"):
                             continue
@@ -249,6 +326,7 @@ class AnthropicLLM(LLMProvider):
                     block = ev.get("content_block") or {}
                     if block.get("type") == "tool_use":
                         tool_blocks[ev.get("index", 0)] = {
+                            "id": str(block.get("id") or ""),
                             "name": str(block.get("name") or ""),
                             "json": "",
                             "input": block.get("input") or {},
@@ -262,21 +340,24 @@ class AnthropicLLM(LLMProvider):
                         # accumulate the partial JSON per content-block index; it is
                         # parsed once, at content_block_stop
                         slot = tool_blocks.setdefault(
-                            ev.get("index", 0), {"name": "", "json": "", "input": {}})
+                            ev.get("index", 0),
+                            {"id": "", "name": "", "json": "", "input": {}})
                         slot["json"] += delta.get("partial_json") or ""
                 elif kind == "content_block_stop":
                     slot = tool_blocks.pop(ev.get("index", 0), None)
                     if slot and slot["name"]:
                         if slot["json"]:
-                            try:
-                                args = json.loads(slot["json"])
-                            except json.JSONDecodeError:
-                                args = {}
+                            args = parse_arguments(slot["json"])
                         else:
                             # some blocks arrive whole, with input already filled in
-                            args = slot["input"] if isinstance(slot["input"], dict) else {}
-                        yield {"tool_call": {"name": slot["name"],
-                                             "arguments": args if isinstance(args, dict) else {}}}
+                            args = parse_arguments(slot["input"])
+                        # The canonical call (toolcall.py), carrying the tool_use id so
+                        # the follow-up request can answer for it. This used to be the
+                        # flat {"name", "arguments"} pair, which the turn read as an
+                        # empty tool name and the guard refused.
+                        yield {"tool_call": normalize_call(
+                            {"name": slot["name"], "arguments": args,
+                             "id": slot["id"]})}
                 elif kind == "message_delta":
                     if stop := (ev.get("delta") or {}).get("stop_reason"):
                         finish = _FINISH_REASON.get(str(stop), str(stop))
@@ -284,7 +365,7 @@ class AnthropicLLM(LLMProvider):
                     err = ev.get("error") or {}
                     raise ProviderError(
                         f"in-stream error from this endpoint: {err.get('type') or 'error'}: "
-                        f"{str(err.get('message') or '')[:200]}")
+                        f"{provider_body(str(err.get('message') or ''), 200)}")
                 # message_start, ping, message_stop and the block types this voice
                 # assistant does not use (thinking, citations, server tools) are read
                 # and passed over; nothing here claims to render them
@@ -335,7 +416,7 @@ class AnthropicLLM(LLMProvider):
                     model=chosen, settings={"max_tokens": 16}, tools=probe,
                 ):
                     if "tool_call" in ev:
-                        got = ev["tool_call"]["name"]
+                        got = call_name(ev["tool_call"])
                         break
                     if ev.get("done"):
                         break

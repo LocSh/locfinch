@@ -23,6 +23,7 @@ import asyncio
 from typing import Any
 
 from ..providers.base import LLMCap, LLMProvider
+from ..providers.failures import scrub_secrets
 from ..providers.registry import ProviderRegistry
 
 # Ollama releases the runner as the keep_alive=0 request lands, so a re-read a
@@ -77,7 +78,7 @@ async def loaded_by_provider(registry: ProviderRegistry) -> list[dict[str, Any]]
         except Exception as exc:  # noqa: BLE001 - report the failure, never hide the row
             entry["models"] = []
             entry["vram_bytes"] = 0
-            entry["error"] = f"{exc.__class__.__name__}: {exc}"
+            entry["error"] = f"{exc.__class__.__name__}: {scrub_secrets(str(exc))}"
         out.append(entry)
     return out
 
@@ -106,7 +107,7 @@ async def unload_models(registry: ProviderRegistry, *, model: str | None = None,
         try:
             before = _rows(await provider.loaded_models())
         except Exception as exc:  # noqa: BLE001
-            entry["error"] = f"could not read what is loaded: {exc}"
+            entry["error"] = f"could not read what is loaded: {scrub_secrets(str(exc))}"
             results.append(entry)
             continue
         entry["before"] = before
@@ -129,14 +130,14 @@ async def unload_models(registry: ProviderRegistry, *, model: str | None = None,
                 await provider.unload_model(name)
                 entry["attempted"].append(name)
             except Exception as exc:  # noqa: BLE001 - one model failing must not stop the rest
-                entry.setdefault("errors", []).append(f"{name}: {exc}")
+                entry.setdefault("errors", []).append(f"{name}: {scrub_secrets(str(exc))}")
         if entry["attempted"]:
             await asyncio.sleep(SETTLE_S)
         try:
             after = _rows(await provider.loaded_models())
         except Exception as exc:  # noqa: BLE001 - the ask went out; say we cannot confirm
             entry["error"] = f"unload sent for {', '.join(entry['attempted'])}, " \
-                             f"but the provider would not confirm: {exc}"
+                             f"but the provider would not confirm: {scrub_secrets(str(exc))}"
             results.append(entry)
             continue
         entry["after"] = after

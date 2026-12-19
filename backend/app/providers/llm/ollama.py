@@ -18,6 +18,8 @@ import time
 import httpx
 
 from ..base import HealthReport, LLMCap, LLMProvider, ModelInfo
+from ..failures import exception_label, human_cause, provider_body
+from .toolcall import normalize_call
 
 
 class ProviderError(RuntimeError):
@@ -51,7 +53,12 @@ class OllamaLLM(LLMProvider):
             return HealthReport(ok=True, detail=f"version {r.json().get('version')}",
                                 latency_ms=round((time.perf_counter() - t0) * 1000, 1))
         except Exception as exc:  # noqa: BLE001 - report, don't crash
-            return HealthReport(ok=False, detail=f"unreachable: {exc.__class__.__name__}: {exc}",
+            # Class name and a plain-English cause, never exc's own sentence: an
+            # httpx failure text repeats the address it tried, and this detail is
+            # what the provider page shows.
+            return HealthReport(ok=False,
+                                detail=f"{human_cause(exc, 'Ollama')} "
+                                       f"({exception_label(exc)})",
                                 latency_ms=round((time.perf_counter() - t0) * 1000, 1))
 
     # -- discovery ------------------------------------------------------------
@@ -62,7 +69,8 @@ class OllamaLLM(LLMProvider):
             models = r.json().get("models") or []
             return [ModelInfo(id=m["name"], size_bytes=m.get("size")) for m in models]
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Ollama model list failed: {exc}") from exc
+            raise ProviderError(
+                f"Ollama model list failed ({exception_label(exc)})") from exc
 
     async def model_capabilities(self, model: str) -> list[str]:
         """Reported capabilities from /api/show (cached). [] means 'not reported'."""
@@ -73,7 +81,8 @@ class OllamaLLM(LLMProvider):
             r.raise_for_status()
             caps = [str(c) for c in (r.json().get("capabilities") or [])]
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Ollama show failed for {model}: {exc}") from exc
+            raise ProviderError(
+                f"Ollama show failed for {model} ({exception_label(exc)})") from exc
         self._caps_cache[model] = caps
         return caps
 
@@ -83,7 +92,8 @@ class OllamaLLM(LLMProvider):
             r.raise_for_status()
             return r.json().get("models") or []
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Ollama ps failed: {exc}") from exc
+            raise ProviderError(
+                f"Ollama ps failed ({exception_label(exc)})") from exc
 
     async def unload_model(self, model: str) -> None:
         """Ask Ollama to let go of a resident model (ADR-067).
@@ -99,7 +109,8 @@ class OllamaLLM(LLMProvider):
                                         json={"model": model, "keep_alive": 0})
             r.raise_for_status()
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Ollama unload failed for {model}: {exc}") from exc
+            raise ProviderError(
+                f"Ollama unload failed for {model} ({exception_label(exc)})") from exc
 
     # -- generation -----------------------------------------------------------
     def generate(self, messages: list[dict], *, model: str | None = None,
@@ -121,8 +132,12 @@ class OllamaLLM(LLMProvider):
             try:
                 async with self._client.stream("POST", "/api/chat", json=payload) as resp:
                     if resp.status_code != 200:
-                        body = (await resp.aread()).decode(errors="replace")[:300]
-                        raise ProviderError(f"Ollama chat HTTP {resp.status_code}: {body}")
+                        # Scrubbed and capped: Ollama answers a bad request with its
+                        # own sentence, and a proxy in front of it may answer with an
+                        # HTML page quoting the request.
+                        body = provider_body((await resp.aread()).decode(errors="replace"))
+                        raise ProviderError(
+                            f"Ollama chat HTTP {resp.status_code}: {body}")
                     async for line in resp.aiter_lines():
                         if not line:
                             continue
@@ -131,13 +146,19 @@ class OllamaLLM(LLMProvider):
                         except json.JSONDecodeError as exc:
                             raise ProviderError("malformed NDJSON line from Ollama") from exc
                         if obj.get("error"):
-                            raise ProviderError(f"Ollama: {obj['error']}")
+                            raise ProviderError(
+                                f"Ollama: {provider_body(str(obj['error']))}")
                         msg = obj.get("message") or {}
                         delta = msg.get("content")
                         if delta:
                             yield {"text": delta}
                         for tc in msg.get("tool_calls") or []:
-                            yield {"tool_call": tc}
+                            # Canonical shape (toolcall.py): Ollama's own calls already
+                            # look like this, which is why this path always worked. What
+                            # matters is that the arguments reach the guard as a dict —
+                            # some Ollama builds hand back a JSON string, and a string
+                            # would have been read as "no arguments at all".
+                            yield {"tool_call": normalize_call(tc)}
                         if obj.get("done"):
                             yield {"done": True, "finish_reason": obj.get("done_reason") or "stop"}
                             return
@@ -150,7 +171,7 @@ class OllamaLLM(LLMProvider):
                 # httpx's own text repeats the base URL, and a URL does not belong in
                 # an event on screen.
                 raise ProviderError(
-                    f"Ollama request failed: {exc.__class__.__name__}") from exc
+                    f"Ollama request failed: {exception_label(exc)}") from exc
         return _gen()
 
     # -- explicit model pull (never implicit) ----------------------------------
@@ -159,14 +180,15 @@ class OllamaLLM(LLMProvider):
         async with self._client.stream("POST", "/api/pull",
                                        json={"name": model, "stream": True}) as resp:
             if resp.status_code != 200:
-                body = (await resp.aread()).decode(errors="replace")[:300]
+                body = provider_body((await resp.aread()).decode(errors="replace"))
                 raise ProviderError(f"Ollama pull HTTP {resp.status_code}: {body}")
             async for line in resp.aiter_lines():
                 if not line:
                     continue
                 obj = json.loads(line)
                 if obj.get("error"):
-                    raise ProviderError(f"Ollama pull: {obj['error']}")
+                    raise ProviderError(
+                        f"Ollama pull: {provider_body(str(obj['error']))}")
                 yield {k: obj.get(k) for k in ("status", "completed", "total", "digest")}
                 if obj.get("done"):
                     return

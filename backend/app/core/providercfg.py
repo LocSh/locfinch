@@ -65,7 +65,7 @@ FIELDS = ("endpoint", "model", "voice", "voice_dir", "language", "speed",
           # faster-whisper tuning (ADR-038): the maintainer needs to dial the
           # transcript guard from the card, not by editing .env
           "vad_filter", "no_speech_threshold", "log_prob_threshold",
-          "beam_size", "min_segment_duration_s",
+          "beam_size", "min_segment_duration_s", "cpu_threads",
           # goldfinch render dials (ADR-042): what flockspeech's stream() takes,
           # so a saved speech card can set the pacing of LIVE spoken turns
           "steps", "seed", "pause")
@@ -98,7 +98,8 @@ SPEC: dict[str, dict[str, dict]] = {
                            # ones keep the shipped defaults (ADR-038)
                            "optional": ["model", "compute_type", "vad_filter",
                                         "no_speech_threshold", "log_prob_threshold",
-                                        "beam_size", "min_segment_duration_s"],
+                                        "beam_size", "min_segment_duration_s",
+                                         "cpu_threads"],
                            "mark": "FW",
                            "desc": "Whisper running through the faster-whisper wheel "
                                    "inside this box: no server to start, answers per "
@@ -487,6 +488,9 @@ class ProviderConfigDoc(BaseModel):
     log_prob_threshold: float | None = Field(default=None, ge=-1.0, le=0.0)
     beam_size: int | None = Field(default=None, ge=1, le=10)
     min_segment_duration_s: float | None = Field(default=None, ge=0.05, le=5.0)
+    # decode thread budget (docs/VOICE_AUDIT_2026-12.md sec 3): unset keeps the
+    # library default; set it on loaded boxes so one decode does not grab every core
+    cpu_threads: int | None = Field(default=None, ge=1, le=32)
     # goldfinch render dials (ADR-042): only flockspeech's spec lists them, so
     # no card can store a knob its engine ignores. Bounds match the Speech Lab.
     steps: int | None = Field(default=None, ge=1, le=50)
@@ -737,7 +741,7 @@ class ProviderConfigManager:
                 fw = {"model_id": f.get("model", "base.en"),
                       "compute_type": f.get("compute_type", "int8")}
                 for k in ("vad_filter", "no_speech_threshold", "log_prob_threshold",
-                          "beam_size", "min_segment_duration_s"):
+                          "beam_size", "min_segment_duration_s", "cpu_threads"):
                     if f.get(k) is not None:
                         fw[k] = f[k]
                 return FasterWhisperSTT(**fw)

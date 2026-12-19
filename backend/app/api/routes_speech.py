@@ -30,6 +30,7 @@ from ..core.expressive import style_prompt, validate_custom
 from ..core.expressive import MARKER_RE, expression_support, marker_report, sanitized
 from ..core.providercfg import ProviderConfig, ProviderConfigDoc, SPEC
 from ..providers.base import TTSCap
+from ..providers.failures import scrub_secrets
 from .auth import require_admin
 
 router = APIRouter(prefix="/speech", tags=["speech"],
@@ -255,7 +256,10 @@ async def lab_speak(request: Request, body: LabBody) -> dict:
             if truncated:
                 break
     except Exception as exc:  # provider died mid-stream: honest report
-        raise HTTPException(502, f"TTS provider failed: {exc}") from exc
+        # Scrubbed, not because the adapter writes secrets — provider_body already
+        # flattened what it quotes — but because a transport exception's own text
+        # contains the request URL, and this string is what the browser is shown.
+        raise HTTPException(502, f"TTS provider failed: {scrub_secrets(str(exc))}") from exc
 
     wall_ms = round((time.monotonic() - t0) * 1000)
     audio_s = round(len(pcm) / (INTERNAL_RATE * 2), 3)
@@ -333,7 +337,7 @@ async def probe_voices(request: Request, body: VoiceProbe) -> dict:
     except KeyError as exc:
         return {"voices": [], "note": f"a field that provider needs is still blank: {exc}"}
     except Exception as exc:
-        return {"voices": [], "note": f"listing failed: {exc}"}
+        return {"voices": [], "note": f"listing failed: {scrub_secrets(str(exc))}"}
     finally:
         if inst is not None:
             with contextlib.suppress(Exception):
@@ -362,7 +366,7 @@ async def lab_voices(request: Request, config_id: str) -> dict:
     try:
         voices = await inst.list_voices()
     except Exception as exc:
-        return {"voices": [], "note": f"listing failed: {exc}"}
+        return {"voices": [], "note": f"listing failed: {scrub_secrets(str(exc))}"}
     return {"voices": _voice_rows(voices), "note": ""}
 
 

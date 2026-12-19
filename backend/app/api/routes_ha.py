@@ -34,7 +34,7 @@ def _client(request: Request):
     ha = getattr(request.app.state, "ha", None)
     if ha is None:
         raise HTTPException(503, "Home Assistant integration is not configured — set the address and "
-                                 "token on the Integrations page, or LF_HA_URL / LF_HA_TOKEN in .env")
+                                 "token on the Home & devices page, or LF_HA_URL / LF_HA_TOKEN in .env")
     ha.start_watch()  # idempotent: starts the state_changed subscriber on first use
     return ha
 
@@ -52,7 +52,7 @@ async def ha_status(request: Request) -> dict:
     cfg = haconn.of(request.app.state)
     if not cfg.configured:
         return {"configured": False, **cfg.public(),
-                "hint": "set the address and a long-lived access token on the Integrations page, "
+                "hint": "set the address and a long-lived access token on the Home & devices page, "
                         "or LF_HA_URL and LF_HA_TOKEN in .env"}
     out = dict(cfg.public())
     ha = getattr(request.app.state, "ha", None)
@@ -257,7 +257,7 @@ async def ha_call(request: Request, body: ServiceCall) -> dict:
     if body.domain not in cfg.domains:
         raise HTTPException(403, f"domain {body.domain!r} is not in the allowed domains "
                                  f"({','.join(cfg.domains) or 'none'}) — change LF_HA_ALLOWED_DOMAINS "
-                                 "or the list on the Integrations page")
+                                 "or the list on the Home & devices page")
     ha = _client(request)
     target = body.data.get("entity_id") or body.data.get("device_id") or body.data.get("area_id")
     ids = [target] if isinstance(target, str) else [t for t in target if isinstance(t, str)] if isinstance(target, list) else []

@@ -119,7 +119,7 @@ export default function IntegrationsPage() {
     <div className="vf-page space-y-4">
       <div className="vf-hero flex items-center justify-between gap-6">
         <div className="max-w-3xl space-y-2">
-          <h1 className="text-[22px] font-semibold tracking-[-0.01em]">Integrations</h1>
+          <h1 className="text-[22px] font-semibold tracking-[-0.01em]">Home &amp; devices</h1>
           <p className="text-sm text-[var(--vf-ink-dim)]">
             Optional add-ons. The conversation works with neither of them present — these are extensions, not
             requirements.

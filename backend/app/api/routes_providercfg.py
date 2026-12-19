@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .auth import require_admin
 from ..core.providercfg import ProviderConfigDoc, ProviderConfig, SPEC, spec_payload
+from ..providers.failures import scrub_secrets
 
 log = logging.getLogger("locfinch.providers")
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -22,7 +23,7 @@ router = APIRouter(dependencies=[Depends(require_admin)])
 FIELDS = ("endpoint", "model", "voice", "voice_dir", "language", "speed",
           "compute_type", "tools",
           "vad_filter", "no_speech_threshold", "log_prob_threshold",
-          "beam_size", "min_segment_duration_s",
+          "beam_size", "min_segment_duration_s", "cpu_threads",
           # goldfinch render dials; only its spec offers them (ADR-042)
           "steps", "seed", "pause")
 
@@ -65,6 +66,7 @@ class AddBody(BaseModel):
     log_prob_threshold: float | None = Field(default=None, ge=-1.0, le=0.0)
     beam_size: int | None = Field(default=None, ge=1, le=10)
     min_segment_duration_s: float | None = Field(default=None, ge=0.05, le=5.0)
+    cpu_threads: int | None = Field(default=None, ge=1, le=32)
     # goldfinch render dials: same bounds as core.providercfg.ProviderConfigDoc
     steps: int | None = Field(default=None, ge=1, le=50)
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
@@ -87,6 +89,7 @@ class EditBody(BaseModel):
     log_prob_threshold: float | None = Field(default=None, ge=-1.0, le=0.0)
     beam_size: int | None = Field(default=None, ge=1, le=10)
     min_segment_duration_s: float | None = Field(default=None, ge=0.05, le=5.0)
+    cpu_threads: int | None = Field(default=None, ge=1, le=32)
     steps: int | None = Field(default=None, ge=1, le=50)
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
     pause: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -281,8 +284,13 @@ async def test_config(kind: str, config_id: str, request: Request) -> dict:
             found = await inst.test()
             report = {"ok": found.ok, "detail": found.detail, "latency_ms": found.latency_ms}
         except Exception as exc:
+            # The exception's CLASS plus its scrubbed words, never its raw text: an
+            # httpx failure prints the request URL there, and a card whose key sat in
+            # that URL prints the key with it. This detail is stored (record_test) and
+            # shown on the provider page (ADR-096).
             report = {"ok": False,
-                      "detail": f"connection test failed: {exc.__class__.__name__}: {exc}",
+                      "detail": (f"connection test failed ({exc.__class__.__name__}): "
+                                 f"{scrub_secrets(str(exc))}"),
                       "latency_ms": None}
     saved = await mgr.record_test(cfg, report)
     if saved is None:

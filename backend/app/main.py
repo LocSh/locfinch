@@ -125,7 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.installer = ServiceInstaller(app.state.provider_cfg, app.state, settings)
         await app.state.provider_cfg.resync(app.state)
         # Home Assistant (Phase 7): REST + WebSocket state_changed push. The connection
-        # may come from the environment or from the Integrations page (app_settings row
+        # may come from the environment or from the Home & devices page (app_settings row
         # 'home_assistant'), and the saved row wins per field — ADR-094. The WS
         # subscriber task starts on first HA route use (lazy) to keep boot quiet.
         app.state.ha_saved = await haconn.read_saved(db, app.state.secrets)

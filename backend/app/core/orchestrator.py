@@ -16,8 +16,10 @@ import uuid
 
 from ..events.bus import EventBus
 from ..events.schemas import EventType, make_event
-from ..providers.failures import human_cause
+from ..providers.failures import human_cause, scrub_secrets
 from ..providers.llm.ollama import ProviderError
+from ..providers.llm.toolcall import (assistant_turn, call_arguments, call_id,
+                                      call_name, normalize_call, tool_turn)
 from . import confirm
 from . import expressive
 from . import failurelog
@@ -208,6 +210,7 @@ class TurnOrchestrator:
         ttft_ms: int | None = None
         parts: list[str] = []
         held = ""  # marker prefix split across deltas (ADR-036)
+        shown_space = False  # did the last displayed delta end in a space?
         try:
             if not session.is_current(gen):
                 return
@@ -277,14 +280,28 @@ class TurnOrchestrator:
                         if not safe:
                             continue
                         parts.append(safe)
+                        # Display text keeps the spaces the model wrote (a strip
+                        # here glued "Hello" onto " there" — review P1), except
+                        # for one duplicate at a fragment boundary, which only a
+                        # marker split across two deltas can create.
+                        shown = expressive.display_fragment(safe)
+                        if shown:
+                            if shown_space and shown[0] in " \t":
+                                shown = shown[1:]
+                            shown_space = shown[-1] in " \t"
                         self._bus.publish(make_event(
                             EventType.ASSISTANT_TEXT_DELTA, session.id,
                             turn_id=turn_id, generation_id=gen,
-                            payload={"text": expressive.sanitized(safe),
+                            payload={"text": shown,
                                      "speech": safe},
                         ))
                     elif "tool_call" in item:
-                        round_tools.append(item["tool_call"])
+                        # Read once, into the canonical shape (providers/llm/toolcall.py),
+                        # so the guard below, the history this turn replays and the
+                        # adapter's own wire format all see the same call. Adapters used
+                        # to hand over whatever their wire format produced, and a flat
+                        # {"name", "arguments"} pair arrived here as an empty name.
+                        round_tools.append(normalize_call(item["tool_call"]))
                     elif item.get("done"):
                         saw_done = True
                 if not round_tools:
@@ -294,17 +311,14 @@ class TurnOrchestrator:
                     tool_loop_limit = True
                     break
                 rounds += 1
-                assistant_msg = {"role": "assistant", "content": "", "tool_calls": round_tools}
+                assistant_msg = assistant_turn(round_tools)
                 messages.append(assistant_msg)
                 history.append(assistant_msg)
                 ha = getattr(self._state, "ha", None) if self._state is not None else None
                 allowed = self._ha_domains()
                 for tc in round_tools:
-                    fn = tc.get("function") or {}
-                    name = str(fn.get("name", ""))
-                    args = fn.get("arguments")
-                    if not isinstance(args, dict):
-                        args = {}
+                    name = call_name(tc)
+                    args = call_arguments(tc)
                     # One normalized reading of the call. The confirmation gate below,
                     # the text the user is shown, and the payload that would run all come
                     # from this same Action, so a model cannot present one target and get
@@ -360,7 +374,7 @@ class TurnOrchestrator:
                         turn_id=turn_id, generation_id=gen,
                         payload={"name": name, "ok": ok, "result": result[:300]},
                     ))
-                    tool_msg = {"role": "tool", "tool_name": name, "content": result}
+                    tool_msg = tool_turn(name, result, id_=call_id(tc))
                     messages.append(tool_msg)
                     history.append(tool_msg)
             full = "".join(parts) + held
@@ -416,17 +430,24 @@ class TurnOrchestrator:
             self._persist_latency(session.id, turn_id, lat)
         except ProviderError as exc:
             log.warning("provider error in turn %s: %s", turn_id, exc)
+            # scrub_secrets is the net, not the primary line: an adapter writes its
+            # ProviderError from human_cause / exception_label / provider_body
+            # (app/providers/failures.py, ADR-096), which cannot carry a key. But a
+            # ProviderError is also raised by code that has not passed that test yet,
+            # and this exact text is what the browser and the Diagnostics ring show —
+            # so anything credential-shaped is stripped on the way out.
+            message = scrub_secrets(str(exc))
             self._bus.publish(make_event(
                 EventType.ASSISTANT_ERROR, session.id,
                 turn_id=turn_id, generation_id=session.generation,
-                payload={"code": "provider_error", "message": str(exc)},
+                payload={"code": "provider_error", "message": message},
             ))
             self._bus.publish(make_event(
                 EventType.PROVIDER_ERROR, session.id,
                 generation_id=session.generation,
                 # `stage` says which part of the pipeline died, so a client can
                 # retract this complaint when that stage works again (ADR-079).
-                payload={"message": str(exc), "stage": "llm"},
+                payload={"message": message, "stage": "llm"},
             ))
             # Kept for the Diagnostics page: which stage died, in the same words the
             # client was given, after the call itself is finished (ADR-085). The
@@ -434,7 +455,7 @@ class TurnOrchestrator:
             # written by the adapters and pinned by tests, never copied from a
             # transport exception (ADR-083).
             failurelog.record(kind="provider.error", stage="llm",
-                              session_id=session.id, message=str(exc))
+                              session_id=session.id, message=message)
         except Exception as exc:  # noqa: BLE001 - a turn may not die in silence
             # Measured on a live box: a connection refused by a language model that
             # was not running escaped as raw httpx.ConnectError, the task ended with

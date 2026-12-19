@@ -48,6 +48,7 @@ from pathlib import Path
 import httpx
 
 from ..core.providercfg import ProviderConfigDoc
+from ..providers.failures import scrub_secrets
 
 log = logging.getLogger("locfinch.installs")
 
@@ -501,7 +502,8 @@ class ServiceInstaller:
             report = {"ok": found.ok, "detail": found.detail, "latency_ms": found.latency_ms}
         except Exception as exc:
             report = {"ok": False,
-                      "detail": f"test failed: {exc.__class__.__name__}: {exc}",
+                      "detail": f"test failed: {exc.__class__.__name__}: "
+                                f"{scrub_secrets(str(exc))}",
                       "latency_ms": None}
         await mgr.record_test(cfg, report)
         step("connection test", report["ok"], report["detail"])

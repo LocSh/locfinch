@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from .auth import require_admin
 from ..providers.llm.ollama import OllamaLLM, ProviderError
+from ..providers.failures import scrub_secrets
 from ..core.discover import scan
 from ..core.voicepresets import presets_payload
 from ..core.docnames import names_payload
@@ -36,7 +37,7 @@ async def list_models(pid: str, request: Request) -> dict:
     try:
         models = await _provider(request, pid).list_models()
     except ProviderError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, scrub_secrets(str(exc))) from exc
     return {"models": [m.__dict__ for m in models]}
 
 
@@ -48,7 +49,7 @@ async def model_info(pid: str, request: Request, name: str) -> dict:
     try:
         caps = await p.model_capabilities(name)
     except ProviderError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, scrub_secrets(str(exc))) from exc
     return {"name": name, "capabilities": caps, "supports_tools": "tools" in caps}
 
 

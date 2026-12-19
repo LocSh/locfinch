@@ -12,12 +12,39 @@ to Ollama, Piper, or one model.
 Self-hosted, FastAPI + React, MIT-licensed (see [LICENSE](LICENSE)). The lists below describe what the
 code does today. Where something is an estimate or was proven only against a stand-in, the line says so.
 
-## Release 0.4.0 — cut 2026-12-17
+## Release 0.4.1 — cut 2026-12-18
 
 The version this package reports (`GET /api/v1/version`, `GET /api/v1/system`, and the Diagnostics page)
-is `0.4.0`, and it matches the newest dated section in [CHANGELOG.md](CHANGELOG.md). It is a real version
-step, not a re-dated one: the tree that was published on 2026-12-15 as 0.3.0 contains **none** of the work
-below.
+is `0.4.1`. This is the review cut: the five items the maintainer's 0.4.0 review named, each one reproduced or
+measured before it was touched.
+
+- **A device command works on every LLM card, not only Ollama's.** A tool call arrived at the turn in
+  whichever shape its adapter happened to collapse to, so on the OpenAI-compatible and Anthropic cards the
+  guard received an empty tool name and answered `denied: unknown tool ''`. One shape now crosses that
+  seam in both directions, including the history each server insists on (ADR-096). Broken argument JSON is
+  refused rather than guessed at.
+- **"Tool calling verified" means the server was actually asked.** The OpenAI-compatible probe had been
+  sending Anthropic's tool card to a chat-completions endpoint that several relays accept and ignore. A card
+  that has never been verified now gets no device tools at all, instead of a model improvising one.
+- **An error message can no longer carry the key you typed.** `httpx` prints the request URL in its own
+  exception text, and provider errors are quoted on screen and in diagnostics; those strings go through a
+  scrubber now, while the address you typed stays visible so the message is still useful.
+- **The host-name default resolves on Linux Docker too.** `host.docker.internal` is automatic on Docker
+  Desktop and absent on native Docker, where the shipped Ollama default used to fail with a bare
+  `ConnectError`; both compose files map it to the container's gateway.
+- **The "slow STT" mystery has a name now: the host was busy.** Paired with `docker stats`, a 2 s clip
+  decoded in 2.8–8.5 s while the *container* sat at 0.1–15 % CPU and the *host* ran at 88–100 % — that is
+  starvation, not a broken decoder, so no refactor pretends to fix it. A decode-thread cap is offered as a
+  mitigation, and `docs/VOICE_AUDIT_2026-12.md` keeps the measurements, including a correction to how this
+  product describes itself: STT here is **segment** transcription and TTS is sentence-chunked delivery; only
+  LLM tokens are genuinely streaming.
+
+## Release 0.4.0 — cut 2026-12-17
+
+The version this package reported at its cut (`GET /api/v1/version`, `GET /api/v1/system`, and the
+Diagnostics page) was `0.4.0`, and it matched the newest dated section in [CHANGELOG.md](CHANGELOG.md) at
+the time. It was a real version step, not a re-dated one: the tree that was published on 2026-12-15 as
+0.3.0 contains **none** of the work below.
 
 **Auth is on from the first request** (ADR-070, superseding ADR-060's dev-mode default): with no
 `LF_ADMIN_TOKEN` the box generates a token into `admin_token` inside its data directory, keeps it across
@@ -306,7 +333,7 @@ measurements themselves are published, with the hardware they were taken on.
 What a clone can check on its own: `cd frontend && npm ci && npm run build`, which type-checks the UI and
 builds it, and `docker compose build && docker compose up -d` from the repository root, which is the
 deployment described above. What the maintainer runs before every release, and what the claims in these
-documents rest on, is a **577-test** backend suite, including drift guards that read the documents and diff
+documents rest on, is a **606-test** backend suite, including drift guards that read the documents and diff
 them against the running app: every route the README and the user guide mention must be a route the app
 exposes, every `LF_*` name they print must be a setting that exists, and the release number must agree
 between `CHANGELOG.md`, `app/__init__.py`, this README, the user guide, and what

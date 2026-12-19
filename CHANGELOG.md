@@ -1,6 +1,140 @@
 # CHANGELOG.md
 
 
+## 0.4.1 — 2026-12-18 (round 58: a tool call is one shape between every adapter and the turn, a provider test no longer claims what it never asked, an error string can no longer carry the key that was typed, and the slow-STT mystery is renamed to what the measurements say it is)
+
+The maintainer's review of 0.4.0 named five things to fix and one target: a stable 0.4.1. Nothing here
+was started from a guess — each item below was reproduced or measured first, and where the
+measurement disagreed with the reported symptom, the changelog says so rather than fixing the
+symptom.
+
+- **A tool call is one object between every adapter and the turn (ADR-096)** — Home Assistant
+  commands on the OpenAI-compatible and Anthropic cards came back as `denied: unknown tool ''`.
+  `core/orchestrator.py` read Ollama's wrapped `{"function": {"name", "arguments"}}` shape and
+  nothing else, while each other adapter handed over the flat `{"name", "arguments"}` pair its own
+  SSE deltas collapse to — so the guard received an empty tool name and refused it. Nothing raised,
+  so nothing looked broken: the model was simply told the tool did not exist, and the page still
+  showed a healthy provider. The suite could not have caught it — `test_anthropic_adapter.py` had
+  14 tests and **none of them contained a tool call at all**. New
+  `backend/app/providers/llm/toolcall.py` is the seam: `normalize_call` accepts either shape (so a
+  mis-shaped call still reaches the permission gate instead of vanishing into `''`),
+  `parse_arguments` turns broken argument JSON into `{}` and lets the gate **refuse** rather than
+  guess at what the model meant — the ADR-069 rule that arguments are read exactly once — and
+  `assistant_turn` / `tool_turn` / `openai_wire_call` build the history each server insists on:
+  `id` plus `arguments` as a JSON *string* for chat completions, `tool_use` / `tool_result` blocks
+  for Anthropic, both directions. `test_llm_tool_calls.py` (11 tests) pins the contract,
+  `test_openai_compat_llm_adapter.py` (11) covers the round trip against a fake relay,
+  `test_anthropic_adapter.py` grew 14 → 20 and now asserts the wrapped shape instead of pinning the
+  bug. What this does **not** claim: no live paid-provider call was made, so the wire formats are
+  verified against recorded fakes and the Ollama path against the running box.
+- **A streamed answer keeps the spaces the model wrote** — the review's P1 bug, and it
+  affected every provider: each text fragment went through `expressive.sanitized()`, which ends
+  in `.strip()`, so `"Hello"` and `" there"` reached the page as `"Hello there"` glued to
+  `"Hellothere"`, and an interrupted reply was saved into the conversation in that glued form.
+  Fragments now use a new non-stripping `display_fragment()`; the strip stays on the whole
+  message, which is where trimming belongs. The one boundary where two fragments can both carry
+  a space — a `{laugh}`-style speech marker split across a delta, which ADR-036 deliberately
+  holds back until it is complete — is resolved on the turn, so what the page shows and what
+  history saves are the same string. `test_orchestrator.py` streams `"Hello" / " there" / "," …`
+  and asserts the concatenation, and a marker split across two deltas is checked end to end;
+  `test_expressive.py` pins that a fragment's own leading space survives.
+- **A provider test now proves the thing the page says it proved** — the OpenAI-compatible adapter
+  grew `model_capabilities()`, which answers `["tools"]` only when the card declares tool calling,
+  so a card that has never been verified gets **no device tools** instead of a model that invents
+  its own way to say "turn on the light". The probe itself was the bug: it sent an **Anthropic**
+  tool card to `/v1/chat/completions`, which several relays accept and ignore, so "tool calling
+  verified" had been printed on the strength of a schema the server never read. It now sends
+  `{"type": "function", "function": {name, parameters}}` and looks for the echo. The same change
+  fixed a second, quieter fault: `_wire_messages()` rebuilt outbound history without minting tool-call
+  ids and dropped orphaned tool results, so a multi-turn conversation on those cards was replaying a
+  history its own server would reject.
+- **An error string can no longer carry the credential that was typed** — `httpx`'s own exception
+  text embeds the request URL, and a provider card whose key sat in that URL printed the key into
+  the stored provider detail, into `provider.error` / `assistant.error`, and into the diagnostics
+  ring. `providers/failures.py` gains `exception_label` (class, not URL), `provider_body` (quoted
+  provider text flattened to one scrubbed line, capped at 300) and `scrub_secrets` as the deny-list
+  net under adapters that write their own sentences: `authorization`, `api_key`, `bearer`, `sk-…`,
+  `ghp_…`, JWT `eyJ…`, `scheme://user:pass@host`, and query pairs on their own line. The rule
+  deliberately preserves what the operator needs — the address they typed stays visible, its
+  credential parts do not. `routes_speech.py`, `routes_providers.py`, `routes_providercfg.py`,
+  `routes_installs.py`, `core/installs.py`, `core/modelmem.py` and the two OpenAI-compatible
+  speech adapters were swept onto it; the one-click installer is scrubbed because a package manager
+  prints the index URL it used, and a private index carries its token there. Proven **inside the
+  built image**, not just in the suite: with a deliberately poisoned card, `list_models()` and
+  `test()` both answer `model list failed (ConnectError)` with no key, a raw
+  `httpx.HTTPStatusError` text carries no key once labelled, and a planted
+  `"Authorization": "Bearer abcdef123456"` comes back as `[redacted]`. 15 tests in
+  `test_provider_failures.py`.
+- **The host-name default now resolves on Linux Docker too** — `LF_OLLAMA_BASE_URL` and every
+  wizard-generated card point at `host.docker.internal`, a name Docker **Desktop** injects and
+  native Docker on Linux does not: on a Linux host the shipped default fails as a bare
+  `model list failed (ConnectError)` naming nothing useful. Both compose files now declare
+  `extra_hosts: ["host.docker.internal:host-gateway"]`, which is a no-op where the name already
+  exists and supplies it where it does not — the smallest fix, no LAN IP, no hand-edited compose
+  file, no docs claim changed. Verified on the rebuilt container: the name resolves to the gateway
+  and `GET http://host.docker.internal:11434/api/version` answers `{"version": "0.40.24"}` from
+  inside the service.
+- **KI-11 is renamed to what the numbers say: host oversubscription, not a mysterious decode** —
+  the "unexplained 3477 ms decode" reproduces on this box and was paired with `docker stats`:
+  2.13 s clips decoded in 4297 / 7318 / 8474 / 7332 / 2835 / 6807 ms while other runs gave
+  223–283 ms, and during the slow ones **the container sat at 0.1–15 % CPU while the host ran at
+  88–100 %**. A CTranslate2 int8 decode of 2 s of audio is ~0.2 s of CPU work, so the wall time was
+  waiting for cores, not a fault in the model — and the honest consequence is that no code change
+  fixes it. `faster_whisper.py` gained a `cpu_threads` setting (exposed on the provider card,
+  1–32, unset keeps the library default) so one decode cannot try to command every core on a loaded
+  box; that is a mitigation, stated as one, and the previous `beam_size`/`min_segment_duration_s`
+  knobs are now paired with host load in the audit rather than tuned against it.
+  `docs/VOICE_AUDIT_2026-12.md` carries both runs, the CPU witnesses, and a correction to how this
+  product describes itself: STT is **segment** transcription (`"mode": "segment"` in the transcript
+  event), TTS is sentence-chunked delivery, and only LLM tokens are genuinely streaming.
+- **The latency probe stopped reporting a wait that never happened** — `tools/turn_latency.py`
+  measured "end of speech → first audible audio" against a downlink that was still playing the
+  **previous** answer, and printed 46 ms. The tool now holds a quiet gate (150 ms audible floor,
+  1.5 s of verified silence, 60 s cap) and reports first-audible only when the gate held, with
+  `quiet_gate_s` / `downlink_quiet` on every row so a reader can see whether the number is real.
+  A number that cannot be measured honestly is left blank rather than guessed. Re-run against the rebuilt container at the tool's own 4 s default, the
+   gate waited **11.4 s and 12.9 s** on turns 2 and 3 for the previous reply's audio to finish, and
+   the first trustworthy figure fell out: **1.74–1.86 s** end-of-speech to first audible word (STT
+   0.20–0.47 s, LLM first token 0.35–0.65 s). That run is Run C in the audit, which also records why
+   this same harness reports **nothing at all** for a 2 s quiet clip: the fixture's opening seconds sit
+   near the shipped VAD's gate, and quiet speech there yields no interval rather than a late one.
+- **Two design documents for the two things the product is missing** — `docs/MEMORY_DESIGN_2026-12.md`
+  (ADR-097 draft) separates conversation history, session context, provider-side memory and actual
+  persistent memory, and proposes native SQLite (FTS5 + `sqlite-vec`) with bitemporal validity,
+  extract-then-reconcile writes and retrieval-rank fusion, because the external frameworks either
+  bring a graph database this deployment will not run or assume a provider this product does not
+  require. `docs/AVATAR_ECOSYSTEM_2026-12.md` (ADR-098 draft) separates **avatar configuration** from
+  **avatar rendering**, defines one versioned renderer-independent state contract (`voicing` is not
+  `heard`), and records source-verified verdicts on the named candidate projects rather than README
+  claims — including the trap that repeats across the healthy ones: **the code is MIT and the avatar
+  assets are not**.
+- **The publish cut became one scripted step, and it caught three things before anything went out** —
+  ADR-095 left the filter and its prose passes as four hand-run scripts and named making them one step
+  as a standing task. `backend/tools/release/publish-cut.ps1` is that step: reset the publish worktree
+  to the last public commit, check out exactly the paths that public tree had plus anything new under a
+  public directory (so the deny-list -- tests, tools, decision log, known issues, `.env`, data -- cannot
+  be reopened by accident), re-run the four prose passes, then scan for secrets/PII/LAN addresses,
+  resolve every relative markdown link inside the clone, and require the five version-bearing files to
+  agree. Run against the 0.4.1 tree it found three defects the published 0.4.0 had shipped: the user
+  guide showed its logo at a root-relative path, so on GitHub the image resolves against `docs/` and
+  answers 404; the README still quoted a **577-test** suite for a release whose own section reported
+  604; and the published backend still said "the Integrations page" in nine places while the nav had
+  called it **Home & devices** since that release -- the rename pass had run on the private tree and
+  nobody committed its result to the public one. Two guards keep the first two from coming back: the
+  suite size the README quotes must equal the release section's `Suite: **N passed`, and every relative
+  markdown link in the published documents must resolve from the file it sits in.
+
+Suite: **606 passed, 1 skipped** (577 at 0.4.0). `npm run build` clean. The rebuilt container answers
+`/api/v1/version`, reports `auth: token`, and both compose-file deploys were exercised live: `POST
+/api/v1/providers/llm/pcfg-714173cd651e/test` answered `{"ok": true, "detail": "version 0.40.24",
+"latency_ms": 9.2}` against the host's Ollama, and the voice measurement (Run C above) went through that
+same container over WebRTC rather than through a test double.
+Remaining after this cut, stated plainly: `docs/USER_GUIDE.md` still says transcripts are never stored,
+which memory work will have to reword in three places at once; a live paid-provider tool-call round trip
+is still untested against a real relay; Home Assistant remains blocked on the maintainer's refused token
+(KI-12); and the memory and avatar documents are decisions awaiting the maintainer, not shipped code.
+
+
 ## 0.4.0 — 2026-12-17 (round 57: the box is authenticated from its first request, the assistant cannot widen its own reach, a device command is answered by reading the device back, and the Home Assistant address, token and device list are set inside the app)
 
 Everything in this section was written down across rounds 56 and 57 under an **unreleased**

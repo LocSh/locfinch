@@ -17,6 +17,10 @@ services:
       context: .
       args:
         OPTIONAL_ENGINES: "faster-whisper==1.2.1 piper-tts==1.9.0 flockspeech==0.2.3 phonemizer==3.6.0 espeakng-loader"
+    extra_hosts:
+      # Same reason as the base file: the host name below is automatic on Docker
+      # Desktop and absent on native Linux Docker, where host-gateway supplies it.
+      - "host.docker.internal:host-gateway"
     environment:
       - LF_STT_ENGINE=faster_whisper
       - LF_STT_MODEL=base.en

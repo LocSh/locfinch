@@ -168,7 +168,7 @@ async def resolve_confirm(request: Request, session_id: str, body: dict):
                 "executed": False, "result": "denied: Home Assistant is not configured"}
     # The allow-list is re-read here rather than reused from the moment the card opened:
     # if the operator narrowed the domains in between, the narrowing holds (ADR-069 rule,
-    # now also true of a change made on the Integrations page — ADR-094).
+    # now also true of a change made on the Home & devices page — ADR-094).
     allowed = list(haconn.of(request.app.state).domains)
     action = ha_tools.Action.from_dict(pending.get("action") or {})
     stored_fp = str(pending.get("fingerprint", ""))

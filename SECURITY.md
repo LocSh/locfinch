@@ -1,7 +1,14 @@
-# Security posture and threat model — LocFinch 0.4.0
+# Security posture and threat model — LocFinch 0.4.1
 
 Written 2026-12-16 during the product-excellence audit (round 56), re-read against the tree released as
-0.4.0 on 2026-12-17. Every claim below is
+0.4.0 on 2026-12-17 and again against 0.4.1 on 2026-12-18. The 0.4.1 change that belongs in this
+document: provider failure text — the string that reaches a screen, the stored provider detail and the
+in-memory diagnostics ring — is scrubbed of credentials before it is kept, because the HTTP library puts
+the request URL (and any credential inside it) into its own exception text. §3 and §10 keep the limits
+that change does **not** remove: this box still has one shared admin token, and any client that can
+listen to a call can currently hold that same token.
+
+Every claim below is
 either pinned by a named test in the development record or was checked against the running
 container, and the parts that are **not** protected are listed in §10 rather than left
 implied. Nothing here is a promise about a build you have not run: check
@@ -183,6 +190,17 @@ the Forget button that removes it.
 never values; provider service-call logs record the target and parameter names; the
 credential trail records which configuration changed. Nothing prints the admin token or a
 provider key. `GET /api/v1/logs` is admin-only.
+
+**In the failure text** (0.4.1, ADR-096): an exception's own words are the leak path that was
+still open, because `httpx` puts the request URL — and a key placed in that URL — into the text of
+`ConnectError`/`HTTPStatusError`. Every provider failure string that reaches a screen, the stored
+provider detail, or the in-memory diagnostics ring now passes through
+`providers/failures.py::scrub_secrets` (authorization/api-key/bearer fields, `sk-…`, `ghp_…`, JWT
+`eyJ…`, `scheme://user:pass@host`, query pairs), with `exception_label` printing the exception class
+instead of the URL and `provider_body` capping quoted provider text at 300 characters. The address
+survives on purpose; the credential in it does not. Pinned by `tests/test_provider_failures.py` and
+re-checked inside the built image with a deliberately poisoned card. What this does not claim: it is a
+deny-list net, not a parser — a credential in a shape the list does not name can still pass through.
 
 ## 7. Injection, traversal, uploads, sizes
 

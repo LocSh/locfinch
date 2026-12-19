@@ -1,11 +1,24 @@
-# LocFinch — User Guide (released as **0.4.0** on 2026-12-17; Phases 1–7 landed, Phase 9/10 hardening landed through round 57)
+# LocFinch — User Guide (released as **0.4.1** on 2026-12-18; Phases 1–7 landed, Phase 9/10 hardening landed through round 58)
 
 Honest snapshot: what you can actually use today, how to run it, and what is deliberately
 not built yet. Updated as phases land.
 
-![The LocFinch logo: a finch perched on a microphone inside a waveform ring, above the wordmark](frontend/public/brand/logo-384.png)
+![The LocFinch logo: a finch perched on a microphone inside a waveform ring, above the wordmark](../frontend/public/brand/logo-384.png)
 
-## What is new in this release (0.4.0 — cut 2026-12-17)
+## What is new in this release (0.4.1 — cut 2026-12-18)
+
+Five things the maintainer's review of 0.4.0 named, each reproduced before it was touched.
+
+- **A voice command works whichever language service you saved.** "Turn on the desk lamp" reached the permission gate with an **empty tool name** on an OpenAI-compatible or Anthropic card, so the assistant was told the tool did not exist and nothing on screen looked wrong. It only ever worked on an Ollama card, because that is the one shape the code understood. One tool-call shape now crosses between every adapter and the turn, in both directions, including the conversation history each of those servers insists on being shown back.
+- **The provider test proves what the card claims.** "Tool calling verified" had been printed by sending the wrong kind of tool schema to the address and accepting a reply that several relays simply ignore. The probe now sends the schema that endpoint actually reads and looks for the echo. A card that has **never** been verified no longer gets device tools at all — a model that cannot call a tool used to invent a sentence instead of turning on the light, and that is worse than an honest "no".
+- **A credential you typed can no longer travel in an error message.** Some HTTP libraries paste the request URL into their own failure text, and a key sitting in that URL was being copied into the saved provider detail, onto the call page, and into the Diagnostics ring. Those strings are scrubbed now, while the **address you typed stays visible** so the message still tells you what to fix.
+- **Docker on Linux finds Ollama.** `host.docker.internal` is automatic in Docker Desktop and absent in native Docker on Linux, where the shipped default used to fail with a bare `ConnectError` naming nothing useful. Both compose files now map that name to the container's gateway; nothing changes on Docker Desktop, and you do not have to hard-code a LAN IP.
+- **The slow-transcription reports have a name now: your machine was busy.** Decodes that took 3–8 s for a 2-second utterance happened while the *container* sat at 0.1–15 % CPU and the *host* ran at 88–100 %. That is starvation, not a broken decoder, so no refactor pretends to fix it. A **Decode threads** box on the speech card (1–32, blank keeps the library default) stops one decode from trying to command every core on a loaded box — stated as a mitigation, not a cure.
+- **The latency numbers you see are the ones that were really measured.** The turn-latency probe used to report "46 ms to first audio" for audio that had already been playing for seconds. It now refuses to start a measuring turn until the previous answer has stopped, and prints how long it waited. The first run this produced on this box: **1.7–1.9 s** from the end of your speech to the first audible word of the reply, with transcription at 0.20–0.47 s and the language model's first word at 0.35–0.65 s. `docs/VOICE_AUDIT_2026-12.md` keeps the runs, the CPU witnesses, and a correction to how this product describes itself: speech recognition here is **segment** transcription (it works on the finished utterance), the assistant's voice arrives in sentence-sized chunks, and only the answer's text is genuinely streaming.
+- **Words are no longer glued together while the answer streams.** Each piece of a reply used to be trimmed before it was sent to the page, so "Hello" and " there" arrived as **"Hellothere"** — and if you interrupted the assistant, that glued sentence was what got kept in the conversation. The pieces now keep the spaces the model wrote; only the finished message gets trimmed, which is where trimming belongs.
+- **Two design documents, no new engine yet.** `docs/MEMORY_DESIGN_2026-12.md` separates what this app already keeps (conversation history, session context, whatever your provider remembers) from **actual persistent memory**, and proposes building it in the database you already run rather than adding a graph store or a hosted service. `docs/AVATAR_ECOSYSTEM_2026-12.md` separates **configuring** an avatar from **rendering** one, defines one renderer-independent state contract for the web page, Windows shell, Android and Home Assistant, and records what the named open-source avatar projects actually contain once you read their source and licences — including the trap that repeats: the code is MIT and the avatar assets often are not. Both are proposals awaiting the maintainer's decision, not shipped features.
+
+## What 0.4.0 shipped (cut 2026-12-17)
 
 None of this was in the tree published as 0.3.0 on 2026-12-15.
 

@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from .auth import require_admin
 from ..core.installs import SERVICE_BY_ID, ServiceInstaller, _now
+from ..providers.failures import scrub_secrets
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -65,9 +66,11 @@ async def install_service(body: InstallBody, service_id: str, request: Request) 
             await installer.run(service_id, jobs)
         except Exception as exc:  # a crash says so; it never reads as "installed"
             cur = jobs[service_id]
-            cur["steps"].append({"step": "install stopped", "ok": False,
-                                 "detail": f"{exc.__class__.__name__}: {exc}"})
-            cur.update(status="failed", detail=f"{exc.__class__.__name__}: {exc}")
+            # Scrubbed because a package-manager failure prints the index URL it
+            # used, and a private index carries its token there.
+            why = f"{exc.__class__.__name__}: {scrub_secrets(str(exc))}"
+            cur["steps"].append({"step": "install stopped", "ok": False, "detail": why})
+            cur.update(status="failed", detail=why)
 
     request.app.state.install_tasks[service_id] = request.app.state.loop.create_task(_go())
     return {"status": "started", "id": service_id,

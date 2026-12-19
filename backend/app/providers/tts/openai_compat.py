@@ -21,6 +21,7 @@ import numpy as np
 import av
 
 from ..base import AudioChunk, HealthReport, TTSProvider, TTSCap, VoiceInfo
+from ..failures import exception_label, provider_body, redact_url, scrub_secrets
 from ..tts.kokoro import _wav_params  # shared tolerant WAV header parsing
 
 log = logging.getLogger("locfinch.tts.openai_compat")
@@ -59,7 +60,13 @@ class OpenAICompatTTS(TTSProvider):
             async with httpx.AsyncClient(timeout=8.0) as c:
                 r = await c.get(f"{self.base_url}/v1/models", headers=self._headers())
         except httpx.HTTPError as exc:
-            return HealthReport(ok=False, detail=f"endpoint unreachable: {exc}")
+            # Class name and the scrubbed address, never exc's own text: httpx builds
+            # it from the request URL, and a card that put its key in that URL would
+            # print the key into a detail line the provider page shows (ADR-096).
+            return HealthReport(ok=False,
+                                detail="endpoint unreachable: connection attempts failed "
+                                       f"at {redact_url(self.base_url)} "
+                                       f"({exception_label(exc)})")
         ms = round((asyncio.get_running_loop().time() - t0) * 1000, 1)
         if r.status_code in (401, 407):
             return HealthReport(ok=False, detail="credential rejected by this endpoint")
@@ -90,8 +97,11 @@ class OpenAICompatTTS(TTSProvider):
             async for chunk in self.synthesize("Checking in.", settings={"speed": self.speed}):
                 chunks.append(chunk)
         except Exception as exc:
+            # The probe failure may be a RuntimeError this adapter raised carrying an
+            # endpoint body; scrub before it lands in a stored detail line.
             return HealthReport(ok=False, detail="; ".join(
-                detail + [f"speech probe failed: {exc.__class__.__name__}: {exc}"]), latency_ms=ms)
+                detail + [f"speech probe failed ({exc.__class__.__name__}): "
+                          f"{scrub_secrets(str(exc))}"]), latency_ms=ms)
         pcm = b"".join(c.pcm16 for c in chunks)
         samples = len(pcm) // 2
         voiced = int(np.count_nonzero(np.frombuffer(pcm, dtype=np.int16))
@@ -147,7 +157,10 @@ class OpenAICompatTTS(TTSProvider):
                 if r.status_code in (401, 407):
                     raise RuntimeError("credential rejected by this endpoint")
                 if r.status_code != 200:
-                    raise RuntimeError(f"TTS HTTP {r.status_code}: {r.text[:200]}")
+                    # provider_body: a relay's error page is quoted into an event the
+                    # browser shows, so it is scrubbed, flattened and capped first
+                    raise RuntimeError(
+                        f"TTS HTTP {r.status_code}: {provider_body(r.text, 200)}")
                 try:
                     rate, chans, pcm = _wav_params(r.content)
                 except ValueError as exc:

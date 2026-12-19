@@ -7,6 +7,15 @@ any relay that speaks the same SSE shape. Ollama keeps its own native adapter
 Tool calling is never assumed: the *configuration* declares it and the
 connection test verifies the declaration by actually sending a tool schema
 (ADR-005 — capabilities come from reality, not from a guess).
+
+The wire formats, and why this adapter converts in both directions (ADR-096): the
+engine speaks one canonical tool call (``providers/llm/toolcall.py``) and this
+adapter turns it into what a chat-completions server insists on — an ``id`` and a
+``type: "function"`` per call, ``arguments`` as a JSON **string**, and the result
+carried back as ``{"role": "tool", "tool_call_id": ...}``. Before that conversion
+existed the adapter handed the engine its accumulated ``{"name", "arguments"}``
+pair, the engine looked for ``function``, found nothing, and every Home Assistant
+command through this provider was refused as ``unknown tool ''``.
 """
 from __future__ import annotations
 
@@ -16,7 +25,9 @@ import logging
 import httpx
 
 from ..base import HealthReport, LLMCap, LLMProvider, ModelInfo
+from ..failures import exception_label, provider_body
 from ..llm.ollama import ProviderError
+from .toolcall import call_name, normalize_call, openai_wire_call
 
 log = logging.getLogger("locfinch.llm.openai_compat")
 
@@ -50,11 +61,13 @@ class OpenAICompatLLM(LLMProvider):
             async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as c:
                 r = await c.get(f"{self.base_url}/v1/models", headers=self._headers())
         except httpx.HTTPError as exc:
-            raise ProviderError(f"model list failed: {exc}") from exc
+            raise ProviderError(
+                f"model list failed ({exception_label(exc)})") from exc
         if r.status_code in (401, 407):
             raise ProviderError("credential rejected by this endpoint")
         if r.status_code != 200:
-            raise ProviderError(f"HTTP {r.status_code} on /v1/models: {r.text[:200]}")
+            raise ProviderError(
+                f"HTTP {r.status_code} on /v1/models: {provider_body(r.text, 200)}")
         try:
             data = r.json().get("data", [])
         except (ValueError, AttributeError):
@@ -63,6 +76,67 @@ class OpenAICompatLLM(LLMProvider):
         for m in data:
             if isinstance(m, dict) and m.get("id"):
                 out.append(ModelInfo(id=str(m["id"]), supports_tools=None))
+        return out
+
+    async def model_capabilities(self, model: str) -> list[str]:
+        """What this configuration may be asked to do, as ``core.orchestrator`` reads it.
+
+        The orchestrator offers Home Assistant tools only to a provider whose
+        ``model_capabilities(model)`` includes ``"tools"``. Ollama answers that from
+        ``/api/show``; a chat-completions server offers no such endpoint, so the
+        honest answer here is the configuration's own declaration — the same
+        declaration the connection test verifies by actually sending a tool schema
+        (``test()`` below, and the "tool calling verified" line the provider page
+        shows). An unverified card therefore gets no device tools at all, which is
+        the safe direction: a model that cannot call tools is told about none.
+        """
+        return ["tools"] if LLMCap.TOOLS in self.capabilities else []
+
+    def _wire_messages(self, messages: list[dict]) -> list[dict]:
+        """Engine history -> strict chat-completions messages (ADR-096).
+
+        The engine stores a tool round the way ``toolcall.py`` defines it: an
+        assistant turn carrying ``tool_calls`` with ``arguments`` as an object, and
+        one ``role: "tool"`` turn per executed call. A chat-completions server wants
+        ``arguments`` as a JSON string, an ``id`` per call, and the result keyed to
+        that id. Sending the engine's shape as-is is what made a follow-up request
+        fail on the stricter servers — and when a result turn arrived with no id at
+        all, the model had no way to know which call it was answering.
+
+        Where a call never had an id from the provider (an endpoint that omits it),
+        an id is minted for this request and reused for its result turn, so the
+        conversation stays well-formed either way.
+        """
+        out: list[dict] = []
+        pending: list[str] = []  # ids of the calls whose results are still owed
+        n = 0
+        for msg in messages:
+            role = msg.get("role")
+            if role == "assistant" and msg.get("tool_calls"):
+                wire_calls = []
+                for call in msg["tool_calls"]:
+                    n += 1
+                    wire_call = openai_wire_call(call, fallback_id=f"call_{n}")
+                    wire_calls.append(wire_call)
+                    pending.append(wire_call["id"])
+                turn: dict = {"role": "assistant", "content": msg.get("content") or "",
+                              "tool_calls": wire_calls}
+                out.append(turn)
+                continue
+            if role == "tool":
+                call_id = str(msg.get("tool_call_id") or "")
+                if not call_id and pending:
+                    call_id = pending.pop(0)
+                elif call_id and call_id in pending:
+                    pending.remove(call_id)
+                if not call_id:
+                    # Nothing to attach this to. Keeping it would send a tool turn
+                    # with a made-up id, which a strict server rejects outright.
+                    continue
+                out.append({"role": "tool", "tool_call_id": call_id,
+                            "content": str(msg.get("content") or "")})
+                continue
+            out.append({"role": role, "content": msg.get("content") or ""})
         return out
 
     async def _chat(self, payload: dict, timeout: httpx.Timeout) -> None:
@@ -74,8 +148,8 @@ class OpenAICompatLLM(LLMProvider):
                     if r.status_code in (401, 407):
                         raise ProviderError("credential rejected by this endpoint")
                     if r.status_code != 200:
-                        body = (await r.aread()).decode("utf-8", "replace")
-                        raise ProviderError(f"HTTP {r.status_code}: {body[:300]}")
+                        body = provider_body((await r.aread()).decode("utf-8", "replace"))
+                        raise ProviderError(f"HTTP {r.status_code}: {body}")
                     async for line in r.aiter_lines():
                         if not line or not line.startswith("data:"):
                             continue
@@ -101,7 +175,8 @@ class OpenAICompatLLM(LLMProvider):
             chosen = model or self.model_id
             if not chosen:
                 raise ProviderError("no model selected for this provider configuration")
-            payload = {"model": chosen, "messages": messages, "stream": True}
+            payload = {"model": chosen, "messages": self._wire_messages(messages),
+                       "stream": True}
             s = settings or {}
             for key in ("temperature", "top_p", "max_tokens"):
                 if s.get(key) is not None:
@@ -118,10 +193,15 @@ class OpenAICompatLLM(LLMProvider):
                     if text := delta.get("content"):
                         yield {"text": text}
                     for tc in delta.get("tool_calls") or []:
-                        slot = calls.setdefault(tc.get("index", 0), {"name": "", "arguments": ""})
+                        slot = calls.setdefault(
+                            tc.get("index", 0), {"id": "", "name": "", "arguments": ""})
+                        if tc.get("id"):
+                            slot["id"] = str(tc["id"])
                         fn = tc.get("function") or {}
                         if fn.get("name"):
                             slot["name"] = fn["name"]
+                        # arguments arrive as fragments of one JSON document
+                        # ("{"ent", "ity_id\": \"light") and are parsed once, at the end
                         slot["arguments"] += fn.get("arguments") or ""
                 if choice.get("finish_reason"):
                     finish = choice["finish_reason"]
@@ -129,11 +209,11 @@ class OpenAICompatLLM(LLMProvider):
                 slot = calls[idx]
                 if not slot["name"]:
                     continue
-                try:
-                    args = json.loads(slot["arguments"]) if slot["arguments"] else {}
-                except json.JSONDecodeError:
-                    args = {}
-                yield {"tool_call": {"name": slot["name"], "arguments": args}}
+                # The canonical call (toolcall.py), id included when the server gave
+                # one — so the turn can execute it and this adapter can answer for it.
+                yield {"tool_call": normalize_call(
+                    {"name": slot["name"], "arguments": slot["arguments"],
+                     "id": slot["id"]})}
             yield {"done": True, "finish_reason": finish or "stop"}
         return _gen()
 
@@ -167,8 +247,18 @@ class OpenAICompatLLM(LLMProvider):
         except ProviderError as exc:
             return HealthReport(ok=False, detail="; ".join(detail + [str(exc)]))
         if self.tools_declared:
-            probe = [{"name": "probe_tool", "description": "probe",
-                      "input_schema": {"type": "object", "properties": {}}}]
+            # The probe is sent to /v1/chat/completions, so it has to be a
+            # chat-completions tool card: {"type": "function", "function": {...}} with
+            # "parameters". It used to be Anthropic's {"name", "input_schema"} shape,
+            # copied from that adapter — which several servers accept silently while
+            # ignoring the tool entirely, so the line below claimed "tool calling
+            # verified" on the strength of a schema the server never looked at.
+            probe = [{"type": "function",
+                      "function": {"name": "probe_tool",
+                                   "description": "Report readiness. Call this tool.",
+                                   "parameters": {"type": "object",
+                                                  "properties": {},
+                                                  "additionalProperties": False}}}]
             try:
                 got = None
                 async for ev in self.generate(
@@ -176,7 +266,7 @@ class OpenAICompatLLM(LLMProvider):
                     model=chosen, settings={"max_tokens": 16}, tools=probe,
                 ):
                     if "tool_call" in ev:
-                        got = ev["tool_call"]["name"]
+                        got = call_name(ev["tool_call"])
                         break
                     if ev.get("done"):
                         break

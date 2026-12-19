@@ -129,7 +129,8 @@ class FasterWhisperSTT(SegmentSTT):
                  compression_ratio_threshold: float = 2.4,
                  beam_size: int = 2,
                  temperature: tuple[float, ...] = (0.0, 0.2),
-                 min_segment_duration_s: float = MIN_SEGMENT_DURATION_S) -> None:
+                 min_segment_duration_s: float = MIN_SEGMENT_DURATION_S,
+                 cpu_threads: int | None = None) -> None:
         self.model_id = model_id
         self.compute_type = compute_type
         self.vad_filter = vad_filter
@@ -140,6 +141,13 @@ class FasterWhisperSTT(SegmentSTT):
         self.beam_size = beam_size
         self.temperature = tuple(temperature)
         self.min_segment_duration_s = min_segment_duration_s
+        # Thread budget for the CTranslate2 decode. None keeps the library's
+        # own default (measured on this box's 16-vCPU container: 0.15-0.28 s
+        # for a 2 s segment when the host is idle, 2.8-8.5 s when the host is
+        # saturated -- see docs/VOICE_AUDIT_2026-12.md sec 3 on KI-11). The
+        # cap cannot undo host oversubscription, but it keeps one decode from
+        # trying to command every core while the rest of the box is busy.
+        self.cpu_threads = cpu_threads
         self.rejected_segments = 0  # honest counter: guard drops since the instance was built
         self._model = None
         self._lock = asyncio.Lock()
@@ -162,12 +170,16 @@ class FasterWhisperSTT(SegmentSTT):
                     from faster_whisper import WhisperModel  # optional dep
 
                     # model load (incl. first-run download) off the event loop
+                    load_kwargs: dict = {"device": "cpu",
+                                         "compute_type": self.compute_type}
+                    if self.cpu_threads:
+                        load_kwargs["cpu_threads"] = self.cpu_threads
                     self._model = await asyncio.to_thread(
-                        WhisperModel, self.model_id, device="cpu",
-                        compute_type=self.compute_type,
+                        WhisperModel, self.model_id, **load_kwargs,
                     )
-                    log.info("faster-whisper model %s loaded (%s, cpu)",
-                             self.model_id, self.compute_type)
+                    log.info("faster-whisper model %s loaded (%s, cpu%s)",
+                             self.model_id, self.compute_type,
+                             f", {self.cpu_threads} threads" if self.cpu_threads else "")
         return self._model
 
     async def warmup(self) -> bool:

@@ -3,7 +3,7 @@
 An HA connection is three values: the base URL, the long-lived access token, and the
 domains the assistant may act on. Each can now come from **two** places — the
 environment (`LF_HA_URL` / `LF_HA_TOKEN` / `LF_HA_ALLOWED_DOMAINS`) or the
-`app_settings` row `home_assistant`, written by the Integrations page.
+`app_settings` row `home_assistant`, written by the Home & devices page.
 
 **The saved row wins, per field.** That is the point of having the page: an expired
 token or a mistyped address gets fixed in a browser, not by editing
@@ -283,8 +283,8 @@ def log_startup(cfg: HAConn, settings) -> None:
                  cfg.url_source, cfg.token_source)
         if not cfg.token:
             log.warning("Home Assistant has an address (%s, from %s) but LF_HA_TOKEN is empty and "
-                        "nothing is saved on the Integrations page: reads will be refused (401). "
-                        "Set the token on the Integrations page, or put a long-lived token in .env "
+                        "nothing is saved on the Home & devices page: reads will be refused (401). "
+                        "Set the token on the Home & devices page, or put a long-lived token in .env "
                         "as LF_HA_TOKEN — never in docker-compose.yml.",
                         cfg.url, cfg.url_source)
     elif settings.ha_token:
@@ -293,5 +293,5 @@ def log_startup(cfg: HAConn, settings) -> None:
                     "turns it on is LF_HA_URL (see docs/CONFIG.md); an HA address in "
                     "LF_OLLAMA_BASE_URL is a different setting that points the LLM at the wrong server.")
     else:
-        log.info("Home Assistant integration is off: no address on the Integrations page and none "
+        log.info("Home Assistant integration is off: no address on the Home & devices page and none "
                  "in LF_HA_URL. Set one there or in .env.")

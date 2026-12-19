@@ -78,6 +78,25 @@ def sanitized(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", out).strip()
 
 
+def display_fragment(text: str) -> str:
+    """Display text for ONE streamed delta: markers removed, spacing left alone.
+
+    This is `sanitized()` without the strip, and the strip is the whole point:
+    a model's answer arrives as fragments like "Hello" / " there" / ", I am
+    Claude.", and a per-fragment strip glued them into "Hellothere, I am
+    Claude." on the Voice page — and the interrupted path saved that glued form
+    into the conversation (review P1, 0.4.1). A whole message still goes through
+    `sanitized()`, which is where trimming belongs.
+
+    Runs of spaces are still closed up, but only *between* two non-space
+    characters, so removing a marker never leaves a hole in the middle of a
+    sentence while the space that straddles a fragment boundary survives.
+    """
+    out = PLACEHOLDER_RE.sub("", text)
+    out = MARKER_RE.sub("", out)
+    return re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", out)
+
+
 def _native_tags(provider: TTSProvider) -> dict:
     """The provider instance's own expressive surface (never a table)."""
     expressive = TTSCap.EXPRESSIVE in {str(c) for c in provider.capabilities}

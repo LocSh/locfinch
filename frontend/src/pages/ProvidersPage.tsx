@@ -40,6 +40,7 @@ const FIELD_LABEL: Record<string, string> = {
   log_prob_threshold: 'Drop unsure decodes below this (-1 to 0, default -0.6)',
   beam_size: 'Decoding beams (1 to 10, default 2)',
   min_segment_duration_s: 'Ignore clips shorter than this many seconds (0.05 to 5, default 0.3)',
+  cpu_threads: 'Decode CPU threads (1 to 32; blank uses all cores)',
   // goldfinch render dials (ADR-042): the wording is what flockspeech's own
   // docstrings say, and the ranges are the validator bounds, so the card never
   // stores a value the engine cannot act on. Blank keeps the engine default.
